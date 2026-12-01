@@ -9,8 +9,11 @@ dist/
 # =====中间库 ======
 AWX_CAD_Lib/
 libredwg/
-tools/
-tests/
+
+# ===== 不同步到 GitHub：仅仓库根目录 tools/ 与 tests/（含全部子目录） =====
+# 前置 / 锚定到仓库根，避免波及 web/tests、backend/tests、android/tests、src/ui/tools 等其他目录。
+/tools/
+/tests/
 
 # ===== 测试运行临时输出 =====
 *.o.txt
