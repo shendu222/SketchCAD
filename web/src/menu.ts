@@ -241,3 +241,17 @@ export function featuresByGroup(): Map<string, FeatureEntry[]> {
   }
   return groups;
 }
+
+// 功能 → 命令 token 映射：PC 端这些功能走专用处理函数（onFeatureTriggered），
+// Web 端尚无对应后端命令时，映射到最接近的核心命令；未映射返回 null（前端给出明确反馈）。
+export function featureCommand(id: string): string | null {
+  switch (id) {
+    case 'Balloon': return 'xh';
+    case 'FastenerBolt': return 'stdpart 六角头螺栓 M10X100';
+    case 'FastenerNut': return 'stdpart 六角螺母 M10';
+    case 'FastenerWasher': return 'stdpart 平垫圈 M10';
+    case 'SectionProps': return 'area';
+    case 'MassEstimate': return 'massprop';
+    default: return null;
+  }
+}

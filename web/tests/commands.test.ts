@@ -140,6 +140,77 @@ describe('unified command bus', () => {
     expect(String(executeCommand.mock.calls[2][0])).toMatch(/^line -?\d/);
   });
 
+  it('clear button executes a confirmed clear and empties the canvas geometry', async () => {
+    const emptyGeometry: GeometryData = {
+      schemaVersion: 1, engine: 'test', deterministic: true, elements: [],
+    };
+    const executeCommand = vi.fn(async (command: string, confirmed: boolean) => {
+      if (command === 'clear' && confirmed) return { geometry: emptyGeometry };
+      return { geometry };
+    });
+    const store = new AppStore();
+    store.patch({ role: 'editor', geometry });
+    const root = document.getElementById('root')!;
+    mountApp(root, fakeApi(executeCommand), store, makeRenderer);
+
+    (document.getElementById('clear-button') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(executeCommand).toHaveBeenCalledWith('clear', true));
+    await vi.waitFor(() => expect(store.state.geometry.elements).toHaveLength(0));
+  });
+
+  it('Enter in the command input executes the typed command', async () => {
+    const executeCommand = vi.fn(async (_command: string, _confirmed: boolean) => ({ geometry }));
+    const store = new AppStore();
+    store.patch({ role: 'editor' });
+    const root = document.getElementById('root')!;
+    mountApp(root, fakeApi(executeCommand), store, makeRenderer);
+
+    const input = document.getElementById('command-input') as HTMLInputElement;
+    input.value = 'line 1,1 2,2';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+    await vi.waitFor(() => expect(executeCommand).toHaveBeenCalledWith('line 1,1 2,2', false));
+  });
+
+  it('canvas tool options mirror the drawing menu commands', () => {
+    const store = new AppStore();
+    store.patch({ role: 'editor' });
+    const root = document.getElementById('root')!;
+    mountApp(root, fakeApi(async () => ({ geometry })), store, makeRenderer);
+
+    const drawMenu = Array.from(document.querySelectorAll<HTMLDetailsElement>('#menubar details.menu'))
+      .find((details) => details.querySelector('summary')?.textContent === '绘图')!;
+    const menuCommands = Array.from(drawMenu.querySelectorAll<HTMLButtonElement>('.command-item'))
+      .map((button) => button.dataset.command!);
+    const toolValues = Array.from((document.getElementById('canvas-tool') as HTMLSelectElement).options)
+      .map((option) => option.value);
+
+    expect(toolValues[0]).toBe('select');
+    expect(menuCommands.length).toBeGreaterThan(5);
+    for (const command of menuCommands) {
+      expect(toolValues).toContain(command);
+    }
+  });
+
+  it('non-drawing menu command requiring args prefills the command line', async () => {
+    const executeCommand = vi.fn(async (_command: string, _confirmed: boolean) => {
+      throw new ApiError('core command failed: move', 200, 'INVALID_ARGUMENT');
+    });
+    const store = new AppStore();
+    store.patch({ role: 'editor' });
+    const root = document.getElementById('root')!;
+    mountApp(root, fakeApi(executeCommand), store, makeRenderer);
+
+    const moveButton = Array.from(document.querySelectorAll<HTMLButtonElement>('.command-item'))
+      .find((button) => button.dataset.command === 'move')!;
+    moveButton.click();
+
+    await vi.waitFor(() => {
+      expect((document.getElementById('command-input') as HTMLInputElement).value).toBe('move ');
+    });
+    expect(store.state.statusMessage).toContain('需要参数');
+  });
+
   it('shows a clickable confirmation control after CONFIRMATION_REQUIRED', async () => {
     let confirmed = false;
     const executeCommand = vi.fn(async (_command: string, flag: boolean) => {

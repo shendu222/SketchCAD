@@ -42,7 +42,7 @@ describe('M4 menubar single source + command bus dispatch', () => {
     expect(circleMark!.title).toContain('圆');
   });
 
-  it('dispatches command menu click through runToken (api.executeCommand)', async () => {
+  it('dispatches non-drawing command menu click through runToken (api.executeCommand)', async () => {
     const root = document.getElementById('root')!;
     const store = new AppStore();
     store.patch({ role: 'editor' });
@@ -54,12 +54,48 @@ describe('M4 menubar single source + command bus dispatch', () => {
     vi.spyOn(api, 'executeCommand').mockImplementation(executeCommand);
     mountApp(root, api, store, () => stubRenderer);
 
+    const moveButton = Array.from(document.querySelectorAll<HTMLButtonElement>('.command-item'))
+      .find((button) => button.dataset.command === 'move');
+    expect(moveButton).toBeDefined();
+    moveButton!.click();
+
+    await vi.waitFor(() => expect(executeCommand).toHaveBeenCalled());
+    expect(executeCommand.mock.calls[0][0]).toBe('move');
+  });
+
+  it('activates the canvas tool and closes the menu when a drawing command is clicked', () => {
+    const root = document.getElementById('root')!;
+    const store = new AppStore();
+    store.patch({ role: 'editor' });
+    const { machine } = mountApp(root, new ApiClient('http://localhost:18080'), store, () => stubRenderer);
+
     const lineButton = Array.from(document.querySelectorAll<HTMLButtonElement>('.command-item'))
       .find((button) => button.dataset.command === 'line');
     expect(lineButton).toBeDefined();
+    const menu = lineButton!.closest('details')!;
+    menu.open = true;
     lineButton!.click();
 
-    await vi.waitFor(() => expect(executeCommand).toHaveBeenCalled());
-    expect(executeCommand.mock.calls[0][0]).toBe('line');
+    expect(machine.state.activeTool).toBe('line');
+    // 选中菜单项后应立即收起下拉，避免"点击无响应"的观感。
+    expect(menu.open).toBe(false);
+  });
+
+  it('keeps only one menu open at a time (accordion)', () => {
+    const root = document.getElementById('root')!;
+    const store = new AppStore();
+    store.patch({ role: 'editor' });
+    mountApp(root, new ApiClient('http://localhost:18080'), store, () => stubRenderer);
+
+    const menus = Array.from(document.querySelectorAll<HTMLDetailsElement>('#menubar details.menu'));
+    expect(menus.length).toBeGreaterThan(1);
+    const firstSummary = menus[0].querySelector('summary')!;
+    const secondSummary = menus[1].querySelector('summary')!;
+    firstSummary.click();
+    expect(menus[0].open).toBe(true);
+    secondSummary.click();
+    // 展开第二个菜单时应自动收起第一个，避免多个下拉同时弹出遮挡界面。
+    expect(menus[0].open).toBe(false);
+    expect(menus[1].open).toBe(true);
   });
 });

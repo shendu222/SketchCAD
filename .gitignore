@@ -9,6 +9,7 @@ dist/
 # =====中间库 ======
 AWX_CAD_Lib/
 libredwg/
+tools/
 
 # ===== 测试运行临时输出 =====
 *.o.txt

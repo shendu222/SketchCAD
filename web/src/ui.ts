@@ -1,10 +1,11 @@
-﻿import type { ApiClient } from './api';
+import type { ApiClient } from './api';
 import { asGeometry, createCommandBus, type CommandSource } from './commands';
 import { conflictFromError, isConflictError } from './conflict';
 import { InteractionMachine, type InteractionContext, type Point } from './interaction';
 import {
   commandsByCategory,
   evaluateFeature,
+  featureCommand,
   featureEntries,
   featuresByGroup,
   filterCommands,
@@ -39,11 +40,20 @@ export function mountApp(
   const bus = createCommandBus(api, store);
   const machine = new InteractionMachine();
   let lastActionAt = 0;
+  // 统一动作打点：refresh() 只在 2 秒后才覆盖状态提示（POLL_INTERVAL_MS=1200ms），
+  // 所有用户动作都必须打点，否则命令/按钮反馈会在下一次轮询被立刻抹掉（表现为"点了没反应"）。
+  const markAction = (): void => { lastActionAt = Date.now(); };
   root.innerHTML = `
     <header class="topbar">
-      <h1>SketchCAD Web MVP</h1>
-      <button id="language-button" data-i18n="language">English</button>
-      <button id="palette-button" title="Ctrl+Shift+P">命令面板</button>
+      <div class="topbar-brand">
+        <img src="/SketchCAD.png" alt="SketchCAD" class="brand-logo" />
+        <h1>SketchCAD Web MVP</h1>
+      </div>
+      <div class="topbar-actions">
+        <button id="language-button" data-i18n="language">English</button>
+        <button id="palette-button" title="Ctrl+Shift+P">命令面板</button>
+        <button id="login-open-button" data-i18n="login">登录</button>
+      </div>
     </header>
     <nav id="menubar" class="menubar"></nav>
     <div id="command-palette" class="palette" hidden>
@@ -51,104 +61,126 @@ export function mountApp(
       <ul id="palette-list"></ul>
     </div>
     <main class="layout">
-      <section class="panel">
-        <h2 data-i18n="login">登录</h2>
-        <label><span data-i18n="username">用户名</span><input id="login-username" value="editor" /></label>
-        <label><span data-i18n="password">密码</span><input id="login-password" type="password" value="test-editor" /></label>
-        <button id="login-button" data-i18n="login">登录</button>
-        <p id="auth-status" class="status"></p>
-      </section>
+      <aside class="sidebar">
+        <section class="panel">
+          <h2 data-i18n="workspace">工作台</h2>
+          <label><span data-i18n="clientId">客户端 ID</span><input id="client-id" value="client-web-a" /></label>
+          <div class="row">
+            <input id="session-id" placeholder="session-web-1" />
+            <button id="create-session-button" data-i18n="createSession">创建会话</button>
+            <button id="join-session-button" data-i18n="join">加入会话</button>
+          </div>
+        </section>
 
-      <section class="panel">
-        <h2 data-i18n="workspace">工作台</h2>
-        <label><span data-i18n="clientId">客户端 ID</span><input id="client-id" value="client-web-a" /></label>
-        <div class="row">
-          <input id="session-id" placeholder="session-web-1" />
-          <button id="create-session-button" data-i18n="createSession">创建会话</button>
-          <button id="join-session-button" data-i18n="join">加入会话</button>
-        </div>
-        <label><span>画布工具</span><select id="canvas-tool">
-          <option value="select">选择</option>
-          <option value="line">直线</option>
-          <option value="circle">圆</option>
-          <option value="arc">圆弧</option>
-          <option value="rect">矩形</option>
-        </select></label>
-        <div class="row">
+        <section class="panel">
+          <h2 data-i18n="command">命令</h2>
+          <div class="row">
+            <input id="command-input" value="line 0,0 10,0" />
+            <button id="execute-command-button" data-i18n="execute">执行</button>
+          </div>
+          <div id="confirmation-panel" hidden>
+            <span id="confirmation-message"></span>
+            <button id="confirm-danger-button">确认执行</button>
+          </div>
+          <h2 data-i18n="ai">AI 辅助</h2>
+          <div class="row">
+            <input id="ai-prompt" value="use tool to draw stdpart" />
+            <button id="ai-run-button" data-i18n="runAi">生成并绘图</button>
+          </div>
+          <h2 data-i18n="stdpart">标准件</h2>
+          <div class="row">
+            <input id="stdpart-type" value="T形槽用螺栓" />
+            <input id="stdpart-spec" value="M10X100" />
+            <button id="stdpart-button" data-i18n="generate">生成标准件</button>
+          </div>
+          <div class="row">
+            <button id="submit-change-button" data-i18n="submitPending">提交待确认变更</button>
+            <button id="save-button" data-i18n="save">保存正式版本</button>
+            <button id="export-button" data-i18n="export">导出正式版本</button>
+          </div>
+          <div id="conflict-panel" hidden>
+            <p id="conflict-message" class="status"></p>
+            <button id="reload-conflict-button">重新加载版本并重试</button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2 data-i18n="pending">待确认图层</h2>
+          <div id="role-status" class="status"></div>
+          <div id="pending-list"></div>
+          <h3 data-i18n="transfer">移交主客户端</h3>
+          <div class="row">
+            <input id="transfer-client" placeholder="client-web-b" />
+            <input id="transfer-user" placeholder="u-editor" />
+            <button id="transfer-button" data-i18n="transfer">移交主客户端</button>
+          </div>
+        </section>
+
+        <section class="panel" id="history-panel">
+          <h2 data-i18n="history">历史版本</h2>
+          <p class="status" data-i18n="readOnly"></p>
+          <button id="load-history-button" data-i18n="loadHistory">加载历史版本</button>
+          <div id="history-list"></div>
+          <p id="version-diff" class="status"></p>
+        </section>
+
+        <section class="panel" id="audit-panel">
+          <h2 data-i18n="audit">图层审计</h2>
+          <div class="row">
+            <input id="audit-action" placeholder="action (e.g. 2)" />
+            <input id="audit-actor" placeholder="u-editor" />
+            <input id="audit-target" placeholder="change id" />
+            <button id="load-audit-button" data-i18n="loadAudit">加载审计</button>
+          </div>
+          <div id="audit-list"></div>
+        </section>
+      </aside>
+
+      <section class="canvas-area">
+        <div class="canvas-toolbar">
+          <label class="tool-label"><span>画布工具</span>
+            <select id="canvas-tool">
+              <option value="select">选择</option>
+              <option value="line">直线</option>
+              <option value="circle">圆</option>
+              <option value="arc">圆弧</option>
+              <option value="rect">矩形</option>
+            </select>
+          </label>
           <button id="ortho-button">正交 F8</button>
           <button id="grid-button">栅格 F9</button>
           <button id="polar-button">极轴 P</button>
           <button id="osnap-button">对象捕捉</button>
+          <button id="clear-button" title="清空画布（clear 命令，危险操作需二次确认）">清空画布</button>
+          <span id="tool-prompt" class="status"></span>
         </div>
-        <p id="tool-prompt" class="status"></p>
-        <canvas id="canvas" width="800" height="480"></canvas>
-        <p id="webgl-status" class="status"></p>
-        <p id="status" class="status"></p>
-      </section>
-
-      <section class="panel">
-        <h2 data-i18n="command">命令</h2>
-        <div class="row">
-          <input id="command-input" value="line 0,0 10,0" />
-          <button id="execute-command-button" data-i18n="execute">执行</button>
+        <div class="canvas-host">
+          <canvas id="canvas" width="800" height="480"></canvas>
         </div>
-        <div id="confirmation-panel" hidden>
-          <span id="confirmation-message"></span>
-          <button id="confirm-danger-button">确认执行</button>
+        <div class="canvas-status">
+          <p id="webgl-status" class="status"></p>
+          <p id="status" class="status"></p>
         </div>
-        <h2 data-i18n="ai">AI 辅助</h2>
-        <div class="row">
-          <input id="ai-prompt" value="use tool to draw stdpart" />
-          <button id="ai-run-button" data-i18n="runAi">生成并绘图</button>
-        </div>
-        <h2 data-i18n="stdpart">标准件</h2>
-        <div class="row">
-          <input id="stdpart-type" value="T形槽用螺栓" />
-          <input id="stdpart-spec" value="M10X100" />
-          <button id="stdpart-button" data-i18n="generate">生成标准件</button>
-        </div>
-        <div class="row">
-          <button id="submit-change-button" data-i18n="submitPending">提交待确认变更</button>
-          <button id="save-button" data-i18n="save">保存正式版本</button>
-          <button id="export-button" data-i18n="export">导出正式版本</button>
-        </div>
-        <div id="conflict-panel" hidden>
-          <p id="conflict-message" class="status"></p>
-          <button id="reload-conflict-button">重新加载版本并重试</button>
-        </div>
-      </section>
-
-      <section class="panel">
-        <h2 data-i18n="pending">待确认图层</h2>
-        <div id="role-status" class="status"></div>
-        <div id="pending-list"></div>
-        <h3 data-i18n="transfer">移交主客户端</h3>
-        <div class="row">
-          <input id="transfer-client" placeholder="client-web-b" />
-          <input id="transfer-user" placeholder="u-editor" />
-          <button id="transfer-button" data-i18n="transfer">移交主客户端</button>
-        </div>
-      </section>
-
-      <section class="panel" id="history-panel">
-        <h2 data-i18n="history">历史版本</h2>
-        <p class="status" data-i18n="readOnly"></p>
-        <button id="load-history-button" data-i18n="loadHistory">加载历史版本</button>
-        <div id="history-list"></div>
-        <p id="version-diff" class="status"></p>
-      </section>
-
-      <section class="panel" id="audit-panel">
-        <h2 data-i18n="audit">图层审计</h2>
-        <div class="row">
-          <input id="audit-action" placeholder="action (e.g. 2)" />
-          <input id="audit-actor" placeholder="u-editor" />
-          <input id="audit-target" placeholder="change id" />
-          <button id="load-audit-button" data-i18n="loadAudit">加载审计</button>
-        </div>
-        <div id="audit-list"></div>
       </section>
     </main>
+
+    <div id="login-modal" class="modal">
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <img src="/SketchCAD.png" alt="SketchCAD" class="modal-logo" />
+          <h2 data-i18n="login">登录</h2>
+          <button id="login-close" class="modal-close" aria-label="关闭">&times;</button>
+        </div>
+        <div class="modal-body">
+          <label><span data-i18n="username">用户名</span><input id="login-username" value="editor" /></label>
+          <label><span data-i18n="password">密码</span><input id="login-password" type="password" value="test-editor" /></label>
+          <p id="auth-status" class="status"></p>
+        </div>
+        <div class="modal-footer">
+          <button id="login-button" data-i18n="login">登录</button>
+        </div>
+      </div>
+    </div>
   `;
 
   let localGeometryDirty = false;
@@ -237,40 +269,97 @@ export function mountApp(
     selection: machine.state.selectedIds,
   });
 
-  const renderMenubar = (): void => {
+  // 绘图类命令 → 画布工具映射：菜单点击后切换到对应交互工具，而非发送无参数 token。
+  const TOOL_COMMANDS: Record<string, string> = {
+    line: 'line',
+    circle: 'circle',
+    arc: 'arc',
+    rect: 'rect',
+  };
+
+  const activateTool = (tool: string): void => {
+    machine.onActivate(tool);
+    element<HTMLSelectElement>('canvas-tool').value = tool;
+  };
+
+  // ---- 菜单下拉交互：单开手风琴 + 点击外部/选中项/Esc 自动关闭 ----
+  // 根因①（展开覆盖界面）：原生 <details> 允许多个下拉同时展开，且绝对定位浮层互相堆叠，
+  //   多个菜单一起弹出时会遮挡画布与侧栏。
+  // 根因②（点击无响应）：原生 <details> 在选中菜单项后不会自动收起，动作反馈（切换工具/
+  //   状态提示）被展开的下拉遮挡，用户感知为"点了没反应"。
+  // 修复：用 JS 统一管理 open 状态——同时只允许一个菜单展开；点击菜单项、点击菜单外、
+  //   按 Esc 都立即收起下拉；下拉保持有界浮层（max-height + 滚动），不再覆盖整个主界面。
+  const allMenus = (): HTMLDetailsElement[] =>
+    Array.from(document.querySelectorAll<HTMLDetailsElement>('#menubar details.menu'));
+
+  const closeAllMenus = (): void => {
+    allMenus().forEach((menu) => { menu.open = false; });
+  };
+
+  const closeOtherMenus = (except: HTMLDetailsElement): void => {
+    allMenus().forEach((menu) => { if (menu !== except) menu.open = false; });
+  };
+
+  // 菜单项动作统一收口：执行动作后立即收起下拉，让点击反馈立即可见。
+  const runMenuItem = (action: () => void): void => {
+    action();
+    closeAllMenus();
+  };
+
+  // 菜单栏只在挂载时构建一次；状态更新走 updateMenubar，避免每次 store.patch 重建 DOM。
+  const buildMenubar = (): void => {
     const menubar = element<HTMLElement>('menubar');
-    const model = currentMenuModel();
     const canExecute = canUse(store.permissionContext(), 'execute');
     menubar.innerHTML = '';
-    // 功能菜单：FeatureMenu 目录（group 分组），准入 = PC evaluateFeature ∧ 会话权限。
-    for (const [group, items] of featuresByGroup()) {
+    const makeMenu = (label: string): HTMLDetailsElement => {
       const details = document.createElement('details');
       details.className = 'menu';
       const summary = document.createElement('summary');
-      summary.textContent = group;
+      summary.textContent = label;
       details.appendChild(summary);
+      // 手风琴：手动控制 open（preventDefault 阻止原生 toggle），
+      // 展开当前菜单前先收起其余，保证同时只有一个下拉打开、不互相遮挡。
+      summary.addEventListener('click', (event) => {
+        event.preventDefault();
+        const willOpen = !details.open;
+        if (willOpen) closeOtherMenus(details);
+        details.open = willOpen;
+      });
+      return details;
+    };
+    // 功能菜单：FeatureMenu 目录（group 分组），准入 = PC evaluateFeature ∧ 会话权限。
+    for (const [group, items] of featuresByGroup()) {
+      const details = makeMenu(group);
+      const menuItems = document.createElement('div');
+      menuItems.className = 'menu-items';
       for (const item of items) {
-        const availability = evaluateFeature(model, item.id);
+        const availability = evaluateFeature(currentMenuModel(), item.id);
         const button = document.createElement('button');
         button.className = 'menu-item';
         button.textContent = item.title;
         button.dataset.feature = item.id;
+        button.dataset.tip = item.tip;
         button.disabled = !availability.enabled || !canExecute;
         button.title = availability.enabled ? item.tip : `${item.tip} — ${availability.reason}`;
-        button.addEventListener('click', () => {
-          store.patch({ statusMessage: `feature ${item.title}：Web 端未接入该功能命令` });
-        });
-        details.appendChild(button);
+        button.addEventListener('click', () => runMenuItem(() => {
+          const command = featureCommand(item.id);
+          if (command) {
+            void runMenuCommand(command);
+          } else {
+            markAction();
+            store.patch({ statusMessage: `功能「${item.title}」的 Web 端命令尚未实现` });
+          }
+        }));
+        menuItems.appendChild(button);
       }
+      details.appendChild(menuItems);
       menubar.appendChild(details);
     }
-    // 命令菜单：command_catalog.json（category 分组），动作统一走命令总线。
+    // 命令菜单：command_catalog.json（category 分组），绘图命令切工具，其余走命令总线。
     for (const [category, items] of commandsByCategory()) {
-      const details = document.createElement('details');
-      details.className = 'menu';
-      const summary = document.createElement('summary');
-      summary.textContent = category;
-      details.appendChild(summary);
+      const details = makeMenu(category);
+      const menuItems = document.createElement('div');
+      menuItems.className = 'menu-items';
       for (const item of items) {
         const button = document.createElement('button');
         button.className = 'menu-item command-item';
@@ -278,19 +367,43 @@ export function mountApp(
         button.dataset.command = item.name;
         button.disabled = !canExecute;
         button.title = item.summary || item.name;
-        button.addEventListener('click', () => {
-          void bus.runToken(item.name, { source: 'menu' });
-        });
-        details.appendChild(button);
+        button.addEventListener('click', () => runMenuItem(() => {
+          const tool = TOOL_COMMANDS[item.name];
+          if (tool) {
+            markAction();
+            activateTool(tool);
+            store.patch({ statusMessage: `已切换到工具：${item.zhName || item.name}` });
+          } else {
+            // 修复非绘图菜单无响应：统一走命令总线，需要参数的命令回填命令行提示。
+            void runMenuCommand(item.name);
+          }
+        }));
+        menuItems.appendChild(button);
       }
+      details.appendChild(menuItems);
       menubar.appendChild(details);
     }
+  };
+
+  const updateMenubar = (): void => {
+    const model = currentMenuModel();
+    const canExecute = canUse(store.permissionContext(), 'execute');
+    document.querySelectorAll<HTMLButtonElement>('[data-feature]').forEach((button) => {
+      const id = button.dataset.feature ?? '';
+      const availability = evaluateFeature(model, id);
+      button.disabled = !availability.enabled || !canExecute;
+      const tip = button.dataset.tip ?? '';
+      button.title = availability.enabled ? tip : `${tip} — ${availability.reason}`;
+    });
+    document.querySelectorAll<HTMLButtonElement>('.command-item').forEach((button) => {
+      button.disabled = !canExecute;
+    });
   };
 
   let paletteSelected = 0;
   const executePaletteCommand = (name: string): void => {
     element<HTMLDivElement>('command-palette').hidden = true;
-    void bus.runToken(name, { source: 'command-line' });
+    void runToken(name, 'command-line');
   };
 
   const renderPalette = (): void => {
@@ -326,7 +439,7 @@ export function mountApp(
 
   const render = (): void => {
     applyI18n();
-    renderMenubar();
+    updateMenubar();
     element<HTMLInputElement>('client-id').value = store.state.clientId;
     element<HTMLInputElement>('session-id').value = store.state.sessionId;
     element<HTMLParagraphElement>('status').textContent =
@@ -468,6 +581,13 @@ export function mountApp(
     }
   };
 
+  const openLoginModal = (): void => {
+    element<HTMLDivElement>('login-modal').hidden = false;
+  };
+  const closeLoginModal = (): void => {
+    element<HTMLDivElement>('login-modal').hidden = true;
+  };
+
   const login = async (): Promise<void> => {
     try {
       const result = await api.login(
@@ -483,6 +603,7 @@ export function mountApp(
         statusMessage: `logged in as ${result.role}`,
       });
       element<HTMLParagraphElement>('auth-status').textContent = `PASS token=${result.token}`;
+      closeLoginModal();
       await refresh();
     } catch (error) {
       element<HTMLParagraphElement>('auth-status').textContent = `FAIL ${(error as Error).message}`;
@@ -508,13 +629,44 @@ export function mountApp(
     await refresh();
   };
 
+  // 统一命令执行入口：菜单 / 命令行 / 命令面板 / 画布四条路径共用。
+  // 打点防止轮询覆盖反馈；成功执行后标记本地几何脏，避免 refresh 把命令结果回滚成正式版本。
+  const runToken = async (
+    token: string,
+    source: CommandSource,
+    confirmed = false,
+  ) => {
+    markAction();
+    const result = await bus.runToken(token, { source, confirmed });
+    if (result.ok) localGeometryDirty = true;
+    return result;
+  };
+
+  // 危险命令二次确认入口：同样打点 + 保护本地几何。
+  const confirmPendingCommand = async () => {
+    markAction();
+    const result = await bus.confirmPending();
+    if (result.ok) localGeometryDirty = true;
+    return result;
+  };
+
+  // 菜单命令：无参数即可执行的命令直接走总线；需要参数的命令回填命令行并聚焦，
+  // 让用户补全参数后执行（核心 CommandInterpreter 负责参数解析，前端不重复实现）。
+  const runMenuCommand = async (name: string): Promise<void> => {
+    const result = await runToken(name, 'menu');
+    if (!result.ok && (result.code === 'INVALID_ARGUMENT' || result.code === 2)) {
+      const input = element<HTMLInputElement>('command-input');
+      input.value = `${name} `;
+      input.focus();
+      store.patch({ statusMessage: `命令「${name}」需要参数，已填入命令行，请补全后执行` });
+    }
+  };
+
   const runCommand = async (
     command: string,
     source: CommandSource = 'command-line',
   ): Promise<void> => {
-    lastActionAt = Date.now();
-    await bus.runToken(command, { source });
-    localGeometryDirty = true;
+    await runToken(command, source);
   };
 
   const runAi = async (): Promise<void> => {
@@ -536,8 +688,7 @@ export function mountApp(
     // 菜单式动作只组装 PC 命令 token，参数解析仍由核心 CommandInterpreter 完成。
     const type = element<HTMLInputElement>('stdpart-type').value;
     const spec = element<HTMLInputElement>('stdpart-spec').value;
-    await bus.runToken(`stdpart ${type} ${spec}`.trim(), { source: 'menu' });
-    localGeometryDirty = true;
+    await runToken(`stdpart ${type} ${spec}`.trim(), 'menu');
   };
 
   const submitPending = async (): Promise<void> => {
@@ -653,28 +804,42 @@ export function mountApp(
     }
   };
 
-  element<HTMLButtonElement>('login-button').addEventListener('click', () => void login());
-  element<HTMLButtonElement>('create-session-button').addEventListener('click', () => void createSession());
-  element<HTMLButtonElement>('join-session-button').addEventListener('click', () => void joinSession());
+  element<HTMLButtonElement>('login-button').addEventListener('click', () => { markAction(); void login(); });
+  element<HTMLButtonElement>('login-open-button').addEventListener('click', openLoginModal);
+  element<HTMLButtonElement>('login-close').addEventListener('click', closeLoginModal);
+  element<HTMLInputElement>('login-password').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { markAction(); void login(); }
+  });
+  element<HTMLButtonElement>('create-session-button').addEventListener('click', () => { markAction(); void createSession(); });
+  element<HTMLButtonElement>('join-session-button').addEventListener('click', () => { markAction(); void joinSession(); });
   element<HTMLButtonElement>('execute-command-button').addEventListener('click', () => {
     void runCommand(element<HTMLInputElement>('command-input').value);
   });
+  // 修复命令行回车无效：输入完命令按 Enter 与点击「执行」走同一路径。
+  element<HTMLInputElement>('command-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void runCommand(element<HTMLInputElement>('command-input').value);
+    }
+  });
   element<HTMLButtonElement>('confirm-danger-button').addEventListener('click', () => {
-    void bus.confirmPending();
+    void confirmPendingCommand();
   });
   element<HTMLButtonElement>('ai-run-button').addEventListener('click', () => void runAi());
   element<HTMLButtonElement>('stdpart-button').addEventListener('click', () => void runStdPart());
-  element<HTMLButtonElement>('submit-change-button').addEventListener('click', () => void submitPending());
-  element<HTMLButtonElement>('save-button').addEventListener('click', () => void save());
-  element<HTMLButtonElement>('export-button').addEventListener('click', () => void exportDrawing());
-  element<HTMLButtonElement>('transfer-button').addEventListener('click', () => void transfer());
-  element<HTMLButtonElement>('load-history-button').addEventListener('click', () => void loadHistory());
-  element<HTMLButtonElement>('load-audit-button').addEventListener('click', () => void loadAudit());
+  element<HTMLButtonElement>('submit-change-button').addEventListener('click', () => { markAction(); void submitPending(); });
+  element<HTMLButtonElement>('save-button').addEventListener('click', () => { markAction(); void save(); });
+  element<HTMLButtonElement>('export-button').addEventListener('click', () => { markAction(); void exportDrawing(); });
+  element<HTMLButtonElement>('transfer-button').addEventListener('click', () => { markAction(); void transfer(); });
+  element<HTMLButtonElement>('load-history-button').addEventListener('click', () => { markAction(); void loadHistory(); });
+  element<HTMLButtonElement>('load-audit-button').addEventListener('click', () => { markAction(); void loadAudit(); });
   element<HTMLButtonElement>('reload-conflict-button').addEventListener('click', async () => {
+    markAction();
     await refresh();
     store.patch({ conflict: null, statusMessage: `reloaded to revision ${store.state.revision}` });
   });
   element<HTMLButtonElement>('language-button').addEventListener('click', () => {
+    markAction();
     store.patch({ language: store.state.language === 'zh' ? 'en' : 'zh' });
   });
 
@@ -703,15 +868,31 @@ export function mountApp(
       openPalette();
     }
   });
+  // 菜单点击外部区域时收起所有展开的下拉（不干扰画布/面板交互）。
+  document.addEventListener('click', (event) => {
+    const menubar = document.getElementById('menubar');
+    if (menubar && !menubar.contains(event.target as Node)) {
+      closeAllMenus();
+    }
+  });
 
   // 平台无关状态机驱动画布：选择/夹点、绘制预览、正交/栅格/极轴/对象捕捉。
   let dragging = false;
+  let panning = false;
+  let rightMoved = false;
   let lastX = 0;
   let lastY = 0;
   let moved = false;
   let lastPresenceAt = 0;
   let gripTarget: { index: number; id: number; start: Point; original: GeometryElement } | null = null;
   const toolSelect = element<HTMLSelectElement>('canvas-tool');
+
+  // 画布平移（鼠标右键拖拽，与 PC 端一致）：dx/dy 为 NDC 增量，
+  // 着色器对 x 乘 aspect，因此 offset 的 x 分量需除以 aspect 保持一致像素步长。
+  const panByNdc = (dx: number, dy: number): void => {
+    const snapshot = renderer.snapshot();
+    renderer.pan(dx / snapshot.aspect, dy);
+  };
 
   const context = (): InteractionContext => ({
     geometry: store.state.geometry,
@@ -734,7 +915,8 @@ export function mountApp(
 
   const applyOption = (key: string): void => {
     const result = machine.onOption(key);
-    if (result.token) void bus.runToken(result.token, { source: 'canvas' });
+    if (result.token) void runToken(result.token, 'canvas');
+    markAction();
     store.patch({ statusMessage: `${key} · ${machine.prompt()}` });
   };
 
@@ -790,11 +972,49 @@ export function mountApp(
     y2: element.y2 === undefined ? undefined : element.y2 + dy,
   });
 
+  // 统一绘图菜单与画布工具栏：两者都从同一命令目录的「绘图」分组生成，
+  // 避免工具栏只有 line/circle/arc/rect 而菜单有上百项导致内容不一致。
+  const buildCanvasTools = (): void => {
+    const drawing = commandsByCategory().get('绘图') ?? [];
+    const options = [
+      { value: 'select', label: '选择' },
+      ...drawing.map((entry) => ({ value: entry.name, label: entry.zhName || entry.name })),
+    ];
+    const previous = toolSelect.value || 'select';
+    toolSelect.innerHTML = '';
+    for (const option of options) {
+      const node = document.createElement('option');
+      node.value = option.value;
+      node.textContent = option.label;
+      toolSelect.appendChild(node);
+    }
+    if (options.some((option) => option.value === previous)) toolSelect.value = previous;
+  };
+
   toolSelect.addEventListener('change', (event) => {
-    const tool = (event.target as HTMLSelectElement).value;
-    machine.onActivate(tool);
-    gripTarget = null;
-    store.patch({ statusMessage: `tool ${tool}`, pendingConfirmation: null });
+    markAction();
+    const name = (event.target as HTMLSelectElement).value;
+    const tool = name === 'select' ? 'select' : TOOL_COMMANDS[name];
+    if (tool) {
+      machine.onActivate(tool);
+      gripTarget = null;
+      store.patch({ statusMessage: `tool ${tool}`, pendingConfirmation: null });
+    } else {
+      // 绘图分组里的非交互命令与绘图菜单点击行为保持一致。
+      void runMenuCommand(name);
+    }
+  });
+
+  element<HTMLButtonElement>('clear-button').addEventListener('click', () => {
+    // 显式用户点击即视为确认意图，直接以 confirmed 执行 clear，
+    // 避免危险命令确认面板藏于侧栏导致"清空无效"。
+    void runToken('clear', 'canvas', true).then((result) => {
+      if (result.ok) {
+        machine.onActivate('select');
+        toolSelect.value = 'select';
+        renderer.select(null);
+      }
+    });
   });
   for (const [id, key] of [
     ['ortho-button', 'F8'],
@@ -805,6 +1025,13 @@ export function mountApp(
     element<HTMLButtonElement>(id).addEventListener('click', () => applyOption(key));
   }
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      // Esc 优先收起展开的菜单；若没有展开的菜单再取消当前绘制。
+      if (allMenus().some((menu) => menu.open)) {
+        closeAllMenus();
+        return;
+      }
+    }
     const key = event.key === 'Escape' ? 'ESC'
       : event.key === 'Enter' ? 'ENTER'
         : event.key.toUpperCase();
@@ -815,19 +1042,37 @@ export function mountApp(
   });
   canvas.addEventListener('contextmenu', (event) => {
     event.preventDefault();
-    machine.onCancel();
-    gripTarget = null;
-    store.patch({ statusMessage: machine.prompt() });
+    // 右键拖拽平移时不打断当前绘制；纯右键点击（未移动）才取消。
+    if (!rightMoved) {
+      machine.onCancel();
+      gripTarget = null;
+      store.patch({ statusMessage: machine.prompt() });
+    }
   });
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button === 2) return;
+    if (event.button === 2) {
+      panning = true; rightMoved = false;
+      lastX = event.offsetX; lastY = event.offsetY;
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
     dragging = true; moved = false;
     lastX = event.offsetX; lastY = event.offsetY;
     canvas.setPointerCapture(event.pointerId);
   });
   canvas.addEventListener('pointermove', (event) => {
     const world = worldPoint(event);
+    if (panning) {
+      const width = canvas.clientWidth || canvas.width;
+      const height = canvas.clientHeight || canvas.height;
+      const dx = (event.offsetX - lastX) / (width / 2);
+      const dy = (lastY - event.offsetY) / (height / 2);
+      if (Math.abs(dx) + Math.abs(dy) > 0.001) rightMoved = true;
+      panByNdc(dx, dy);
+      lastX = event.offsetX; lastY = event.offsetY;
+      return;
+    }
     if (dragging && machine.state.activeTool === 'select' && gripTarget) {
       const dx = world.x - gripTarget.start.x;
       const dy = world.y - gripTarget.start.y;
@@ -844,8 +1089,7 @@ export function mountApp(
       const dx = (event.offsetX - lastX) / (width / 2);
       const dy = (lastY - event.offsetY) / (height / 2);
       if (Math.abs(dx) + Math.abs(dy) > 0.001) moved = true;
-      const panScale = renderer.snapshot().scale;
-      renderer.pan(dx / (panScale * renderer.snapshot().aspect), dy / panScale);
+      panByNdc(dx, dy);
     } else {
       machine.onMove(world, context());
       renderer.setPreview(machine.state.previewElements);
@@ -854,6 +1098,10 @@ export function mountApp(
     publishPresence(world);
   });
   canvas.addEventListener('pointerup', (event) => {
+    if (panning) {
+      panning = false;
+      return;
+    }
     if (!dragging) return;
     dragging = false;
     const world = worldPoint(event);
@@ -866,8 +1114,8 @@ export function mountApp(
         gripTarget = null;
         machine.state.previewElements = [];
         localGeometryDirty = true;
-        void bus.runToken(`select_entity ${id}`, { source: 'canvas' })
-          .then(() => bus.runToken(`move ${dx.toFixed(3)} ${dy.toFixed(3)}`, { source: 'canvas' }));
+        void runToken(`select_entity ${id}`, 'canvas')
+          .then(() => runToken(`move ${dx.toFixed(3)} ${dy.toFixed(3)}`, 'canvas'));
         store.patch({ statusMessage: `grip move submitted #${id}` });
         return;
       }
@@ -890,8 +1138,7 @@ export function mountApp(
     const result = machine.onPress(world, context());
     renderer.setPreview(machine.state.previewElements);
     if (result.token) {
-      localGeometryDirty = true;
-      void bus.runToken(result.token, { source: 'canvas' });
+      void runToken(result.token, 'canvas');
       if (store.state.sessionId) {
         void api.publishDraft(store.state.sessionId, store.state.clientId, [])
           .catch(() => undefined);
@@ -909,8 +1156,17 @@ export function mountApp(
     renderer.zoom(event.deltaY < 0 ? 1.12 : 0.89);
   }, { passive: false });
 
+  // 画布尺寸随布局变化（初始布局、窗口缩放）时同步 WebGL 视口与 aspect，
+  // 保证鼠标拾取/平移与渲染一致。ResizeObserver 在 jsdom 中不存在，需守卫。
+  if (typeof ResizeObserver !== 'undefined') {
+    const resizeObserver = new ResizeObserver(() => renderer.resize());
+    resizeObserver.observe(canvas);
+  }
+  window.addEventListener('resize', () => renderer.resize());
   store.subscribe(render);
   window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
+  buildMenubar();
+  buildCanvasTools();
   render();
   return { renderer, machine, bus };
 }
