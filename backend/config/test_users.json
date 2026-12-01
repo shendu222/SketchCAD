@@ -1,0 +1,23 @@
+[
+  {
+    "userId": "u-admin",
+    "username": "admin",
+    "password": "test-admin",
+    "token": "test-token-admin",
+    "role": "admin"
+  },
+  {
+    "userId": "u-editor",
+    "username": "editor",
+    "password": "test-editor",
+    "token": "test-token-editor",
+    "role": "editor"
+  },
+  {
+    "userId": "u-viewer",
+    "username": "viewer",
+    "password": "test-viewer",
+    "token": "test-token-viewer",
+    "role": "viewer"
+  }
+]

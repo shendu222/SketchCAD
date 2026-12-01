@@ -1,0 +1,419 @@
+openapi: 3.0.3
+info:
+  title: SketchCAD Backend API
+  version: "1.1.0"
+  description: |
+    Web 前端与 Android 端共用的 SketchCAD API。所有绘图与 AI 指令必须经统一命令体系执行；
+    正式图纸、待确认变更、主客户端确认和审计语义复用 P9-03 服务端能力。
+    P9-08 增强：新增权限矩阵 GET /v1/permissions/matrix、会话有效角色 GET /v1/sessions/{id}/role、
+    历史版本列表 GET /v1/documents/{id}/versions（不带 revision）、版本差异
+    GET /v1/documents/{id}/versions/{to}/diff?base={from}；审计 GET /v1/sessions/{id}/audit
+    支持 action/actorUserId/targetId 过滤。历史版本只读、审计只追加。
+servers:
+  - url: http://127.0.0.1:18080
+    description: 本地开发服务
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 使用 /v1/auth/login 返回的 token
+  schemas:
+    Error:
+      type: object
+      properties:
+        status:
+          type: string
+          example: error
+        error:
+          type: object
+          properties:
+            code:
+              type: integer
+            message:
+              type: string
+    Geometry:
+      type: object
+      properties:
+        schemaVersion:
+          type: integer
+        engine:
+          type: string
+        deterministic:
+          type: boolean
+        elements:
+          type: array
+          items:
+            type: object
+    CommandRequest:
+      type: object
+      required: [command]
+      properties:
+        command:
+          type: string
+          example: "stdpart T形槽用螺栓 M10X100"
+        confirmed:
+          type: boolean
+          default: false
+    AiRequest:
+      type: object
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          example: "use tool to draw stdpart"
+        confirmed:
+          type: boolean
+          default: false
+    SessionRequest:
+      type: object
+      required: [sessionId, drawingId, mainClientId, mainUserId]
+      properties:
+        sessionId: {type: string}
+        drawingId: {type: string}
+        mainClientId: {type: string}
+        mainUserId: {type: string}
+    PendingChange:
+      type: object
+      required: [changeId, clientId, layerId, payloadJson, contentHash, idempotencyKey, expectedRevision]
+      properties:
+        changeId: {type: string}
+        clientId: {type: string}
+        layerId: {type: string}
+        payloadJson: {type: string}
+        contentHash: {type: string}
+        idempotencyKey: {type: string}
+        expectedRevision: {type: integer}
+
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/permissions/matrix:
+    get:
+      summary: P9-08 权限矩阵（readonly/editor/main_client/admin × 动作）
+      responses:
+        '200':
+          description: 矩阵与当前用户角色
+  /v1/sessions/{sessionId}/role:
+    get:
+      summary: P9-08 当前用户在会话中的有效角色与可执行动作
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: clientId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 有效角色与 canConfirm/canReject/canTransfer 等标志
+  /v1/documents/{drawingId}/versions/{toRevision}/diff:
+    get:
+      summary: P9-08 只读版本差异
+      parameters:
+        - name: drawingId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: toRevision
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: base
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 差异结果，readOnly=true，不修改任何历史版本
+  /health:
+    get:
+      security: []
+      summary: 健康检查
+      responses:
+        "200":
+          description: 服务正常，返回 API 版本、命令数和标准件目录版本
+
+  /v1/auth/login:
+    post:
+      security: []
+      summary: 登录并返回 Bearer token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string}
+      responses:
+        "200":
+          description: 登录成功
+        "401":
+          description: 凭据错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/commands:
+    get:
+      summary: 获取命令目录中的全部命令名
+      responses:
+        "200":
+          description: 命令列表及数量
+        "401":
+          description: 未鉴权
+
+  /v1/commands/execute:
+    post:
+      summary: 执行一条已注册命令
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommandRequest"
+      responses:
+        "200":
+          description: 执行结果或 CONFIRMATION_REQUIRED/UNKNOWN_COMMAND 业务码
+        "403":
+          description: 角色无权限
+
+  /v1/ai/completions:
+    post:
+      summary: AI 编排入口，支持 tool_call / structured_json / bare_command
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AiRequest"
+      responses:
+        "200":
+          description: 转换为统一命令后执行的结果
+
+  /v1/stdpart/templates:
+    get:
+      summary: 获取服务端标准件目录版本与分类摘要
+      responses:
+        "200":
+          description: 标准件模板版本信息
+
+  /v1/documents/save:
+    post:
+      summary: 保存正式版本（服务端权威）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [drawingId, revision, geometryJson, contentHash]
+              properties:
+                drawingId: {type: string}
+                revision: {type: integer}
+                geometryJson: {type: string}
+                contentHash: {type: string}
+      responses:
+        "200":
+          description: 保存成功
+        "409":
+          description: 版本冲突
+
+  /v1/documents/{drawingId}/versions:
+    get:
+      summary: 查询正式版本
+      parameters:
+        - in: path
+          name: drawingId
+          required: true
+          schema: {type: string}
+        - in: query
+          name: revision
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: 正式版本几何数据
+        "404":
+          description: 版本不存在
+
+  /v1/sessions:
+    post:
+      summary: 创建协同会话并指定主客户端
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionRequest"
+      responses:
+        "200":
+          description: 会话已创建
+
+  /v1/sessions/{sessionId}:
+    get:
+      summary: 获取协同会话信息与当前主客户端
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: 会话信息
+        "404":
+          description: 会话不存在
+
+  /v1/sessions/{sessionId}/changes:
+    get:
+      summary: 列出待确认变更与图层来源
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: 待确认变更列表
+    post:
+      summary: 提交待确认变更
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                change:
+                  $ref: "#/components/schemas/PendingChange"
+      responses:
+        "200":
+          description: 变更已登记或幂等冲突
+
+  /v1/sessions/{sessionId}/changes/{changeId}/confirm:
+    post:
+      summary: 主客户端确认变更并生成新正式版本
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: {type: string}
+        - in: path
+          name: changeId
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientId]
+              properties:
+                clientId: {type: string}
+      responses:
+        "200":
+          description: 确认结果
+        "403":
+          description: 非主客户端
+
+  /v1/sessions/{sessionId}/changes/{changeId}/reject:
+    post:
+      summary: 主客户端拒绝变更
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: {type: string}
+        - in: path
+          name: changeId
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientId]
+              properties:
+                clientId: {type: string}
+      responses:
+        "200":
+          description: 拒绝结果，正式图纸不变
+
+  /v1/sessions/{sessionId}/main-client/transfer:
+    post:
+      summary: 主客户端移交
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newClientId, newUserId]
+              properties:
+                newClientId: {type: string}
+                newUserId: {type: string}
+      responses:
+        "200":
+          description: 移交结果
+        "403":
+          description: 非主客户端
+
+  /v1/sessions/{sessionId}/audit:
+    get:
+      summary: 查询会话审计记录
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: 审计列表
+
+  /v1/export:
+    post:
+      summary: 从正式版本导出并记录审计
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, drawingId, revision, destination]
+              properties:
+                sessionId: {type: string}
+                drawingId: {type: string}
+                revision: {type: integer}
+                format: {type: integer}
+                destination: {type: string}
+      responses:
+        "200":
+          description: 导出成功
+        "404":
+          description: 正式版本不存在

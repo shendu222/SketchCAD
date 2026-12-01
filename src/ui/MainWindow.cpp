@@ -108,6 +108,11 @@
 #include "ai/MockProvider.h"            // 离线规则后端（无 key 联调/自测）
 #include "ai/tooldefs.h"               // 工具 schema（查询 + runSketchCommand）
 #include "ui/AiAssistantPanel.h"        // 对话面板（流式显示 + 命令审批条）
+// ---- P9-06：桌面协同（默认关闭；关闭时不创建面板，单机行为保持 P9-01 基线）----
+#include "ui/CollabPanel.h"
+#include "collab/CollabFeatureSwitch.h"
+#include "collab/CollabRuntimeConfig.h"
+#include <cstdlib>
 #include "core/RecentFiles.h"           // 最近文件 MRU（路径+时间+pin）
 #include "ui/OptionsDialog.h"           // 统一「选项」对话框（工具 → 选项...）
 #include "ui/CommandCatalogEditor.h"    // 工具 → 命令目录维护（JSON 命令目录 CRUD）
@@ -1224,6 +1229,8 @@ void MainWindow::retranslateUi() {
         if (d.dock) d.dock->setWindowTitle(SketchCAD::I18n::t(QString::fromUtf8(d.zh)));
     if (stdTplDialog_)
         stdTplDialog_->setWindowTitle(SketchCAD::I18n::t(QString::fromUtf8("标准件模板库")));
+    if (collabDock_)
+        collabDock_->setWindowTitle(SketchCAD::I18n::t(QString::fromUtf8("协同")));
 
     // 4) 参数输入条静态标签（角度/长度/间隔/条数/线型/提示），动态项由 updateParamBarForTool 重算
     if (lblAngle_)   lblAngle_->setText(SketchCAD::I18n::t(QString::fromUtf8("角度")));
@@ -2248,6 +2255,7 @@ void MainWindow::buildMenu() {
     panels->addAction(designDock_->toggleViewAction());
     panels->addAction(aiDock_->toggleViewAction());
     panels->addAction(standardsDock_->toggleViewAction());
+    if (collabDock_) panels->addAction(collabDock_->toggleViewAction());
     panels->addSeparator();
     if (toolbar_)  panels->addAction(toolbar_->toggleViewAction());
     if (toolbar2_) panels->addAction(toolbar2_->toggleViewAction());
@@ -4442,6 +4450,27 @@ void MainWindow::buildDocks() {
     aiDock_->setObjectName("dockAiAssistant");
     aiDock_->setWidget(aiPanel_);
 
+    // ---- P9-06：协同面板。开关默认关闭，关闭时连适配器都不创建，
+    //     因此启动期不发起任何网络请求，行为与 P9-01 单机基线一致。----
+    const char* collabEnv = std::getenv(sketchcad::collab::CollabFeatureSwitch::EnvVar);
+    const std::string collabConfigPath =
+        collabEnv ? collabEnv : sketchcad::collab::CollabFeatureSwitch::DefaultConfig;
+    if (sketchcad::collab::CollabFeatureSwitch(collabConfigPath).enabled()) {
+        const auto runtime =
+            sketchcad::collab::CollabRuntimeConfigLoader::load(collabConfigPath);
+        collabPanel_ = new CollabPanel(
+            runtime,
+            [this]() -> QByteArray { return model_->toDrawingBytes(); },
+            [this](const QByteArray& bytes, QString* error) {
+                return openDocFromJsonBytes(bytes, error);
+            },
+            this);
+        collabDock_ = new QDockWidget(
+            SketchCAD::I18n::t(QString::fromUtf8("协同")), this);
+        collabDock_->setObjectName("dockCollab");
+        collabDock_->setWidget(collabPanel_);
+    }
+
     // 左栏：上 BOM 树 / 中 图元面板 / 下 图层
     addDockWidget(Qt::LeftDockWidgetArea, bomDock_);
     splitDockWidget(bomDock_, elemDock_, Qt::Vertical);
@@ -4457,6 +4486,7 @@ void MainWindow::buildDocks() {
     addDockWidget(Qt::RightDockWidgetArea, designDock_);
     // AI 助手：右侧独立停靠（初始隐藏，同上）
     addDockWidget(Qt::RightDockWidgetArea, aiDock_);
+    if (collabDock_) addDockWidget(Qt::RightDockWidgetArea, collabDock_);
     // 底部：命令行
     addDockWidget(Qt::BottomDockWidgetArea, cmdDock_);
 
@@ -4464,6 +4494,12 @@ void MainWindow::buildDocks() {
     for (auto* d : {bomDock_, elemDock_, propDock_, logDock_, cmdDock_, layerDock_, constraintDock_, designDock_, aiDock_, standardsDock_})
         d->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable |
                        QDockWidget::DockWidgetFloatable);
+    if (collabDock_) {
+        collabDock_->setFeatures(QDockWidget::DockWidgetMovable |
+                                 QDockWidget::DockWidgetClosable |
+                                 QDockWidget::DockWidgetFloatable);
+        collabDock_->setVisible(false);  // 启用协同时默认隐藏，从「视图 > 面板」勾出
+    }
     designDock_->setVisible(false);   // 初始隐藏，按需勾出（避免首次启动过于拥挤）
     aiDock_->setVisible(false);       // 初始隐藏（同上）
 

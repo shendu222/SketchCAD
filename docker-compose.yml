@@ -1,0 +1,22 @@
+# SketchCAD 全栈部署：后端（C++/Qt6，服务端权威）+ 前端（Vite 构建，nginx 托管）。
+# 前端浏览器通过宿主机映射端口访问后端；后端内部端口 18080。
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "18080:18080"
+    environment:
+      QT_QPA_PLATFORM: offscreen
+
+  web:
+    build:
+      context: web
+      args:
+        # 浏览器运行在宿主机，通过 localhost:18080 访问后端映射端口。
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:18080}
+    ports:
+      - "5175:80"
+    depends_on:
+      - backend

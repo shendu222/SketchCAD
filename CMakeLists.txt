@@ -6,6 +6,10 @@ cmake_minimum_required(VERSION 3.16)
 # 三者（关于对话框 / exe 属性 / 安装包文件名）因此天然一致，不会各自漂移。
 project(SketchCAD VERSION 1.3.6 LANGUAGES CXX)
 
+# 仅构建核心静态库模式：供后端 add_subdirectory 复用 sketchcad_core。
+# 默认 OFF，桌面构建行为完全不变。
+option(SKETCHCAD_CORE_ONLY "Build only sketchcad_core and its dependencies" OFF)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -14,11 +18,14 @@ set(CMAKE_AUTOUIC ON)
 
 # Qt6 安装路径（mingw_64 构建，与 mingw1310 ABI 匹配）
 list(APPEND CMAKE_PREFIX_PATH "C:/Qt/6.10.1/mingw_64/lib/cmake")
-# 编译器：Qt 自带 MinGW-w64 GCC 13.1.0
-set(CMAKE_C_COMPILER   "C:/Qt/Tools/mingw1310_64/bin/gcc.exe")
-set(CMAKE_CXX_COMPILER "C:/Qt/Tools/mingw1310_64/bin/g++.exe")
+# 编译器：Qt 自带 MinGW-w64 GCC 13.1.0。被后端作为子目录引入时，
+# 编译器已由顶层工程确定，不得在此覆盖。
+if(NOT SKETCHCAD_CORE_ONLY)
+    set(CMAKE_C_COMPILER   "C:/Qt/Tools/mingw1310_64/bin/gcc.exe")
+    set(CMAKE_CXX_COMPILER "C:/Qt/Tools/mingw1310_64/bin/g++.exe")
+endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets PrintSupport Qml Concurrent LinguistTools Sql)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets PrintSupport Qml Concurrent LinguistTools Sql Network)
 
 # 命令目录 JSON 随构建产物复制到 <build>/config，程序启动从 exe 同级 config 读取。
 configure_file(config/command_catalog.json ${CMAKE_BINARY_DIR}/config/command_catalog.json COPYONLY)
@@ -128,6 +135,12 @@ set(CORE_SOURCES
     src/ai/NlAssistant.cpp      # 编排层：LLM ⇄ 工具 ⇄ interp_->execute 循环
     src/ai/NlCommandMapper.cpp  # LLM 响应结构化解码（兼容非 function-calling 后端）
     src/core/standards/StandardsDB.cpp  # 标准知识库：12 类国标表装载/查询（QResource 内嵌 JSON）
+    # ---- P9-02/P9-06：非侵入式协同适配层（默认关闭，关闭时不影响单机基线）----
+    src/collab/CollabFeatureSwitch.cpp
+    src/collab/CollabAdapterSkeleton.cpp
+    src/collab/CollabRuntimeConfig.cpp
+    src/collab/CollabApiClient.cpp
+    src/collab/HttpCollabAdapter.cpp
 )
 
 # ---- D1：DWG 外部转换器隔离层（独立静态库目标）----
@@ -218,6 +231,8 @@ set(UI_SOURCES
     src/ui/DbDrawingsDialog.cpp     # 数据库绘图记录/模板表格对话框（打开/删除/应用/保存）
     src/ui/DbConfigDialog.cpp      # 数据库配置对话框（连接信息 → 本地 JSON 配置文件）
     src/ui/AiAssistantPanel.cpp     # AI 自然语言助手对话面板（流式显示 + 命令审批条）
+    src/ui/CollabPanel.h            # P9-06 桌面协同面板（Q_OBJECT 需 moc）
+    src/ui/CollabPanel.cpp
 )
 
 # ---- 静态库分层：core / gui / dwgbridge ----
@@ -244,6 +259,7 @@ if(WIN32)
     target_link_libraries(sketchcad_core PUBLIC dbghelp)
 endif()
 
+if(NOT SKETCHCAD_CORE_ONLY)
 add_library(sketchcad_gui STATIC ${UI_SOURCES})
 # gui 直接用到：Widgets（面板/对话框）、PrintSupport（打印/预览/发布）、
 # Sql（DbConfigDialog）；Core/Gui/Qml/Network 由 sketchcad_core 传播。
@@ -471,3 +487,4 @@ if(WIN32)
   set_target_properties(SketchCADAutomation PROPERTIES PREFIX "")
   message(STATUS "COM 自动化服务器：SketchCADAutomation 已纳入构建（批量出图）")
 endif()
+endif() # NOT SKETCHCAD_CORE_ONLY

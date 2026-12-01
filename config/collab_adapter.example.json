@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "enabled": true,
+  "mode": "http",
+  "apiBaseUrl": "${SKETCHCAD_COLLAB_API_BASE_URL}",
+  "username": "${SKETCHCAD_COLLAB_USER}",
+  "password": "${SKETCHCAD_COLLAB_PASSWORD}",
+  "clientId": "${SKETCHCAD_COLLAB_CLIENT_ID}",
+  "drawingId": "${SKETCHCAD_COLLAB_DRAWING_ID}",
+  "sessionId": "${SKETCHCAD_COLLAB_SESSION_ID}",
+  "timeoutMs": 5000,
+  "description": "桌面协同适配层配置模板。凭据和服务地址必须通过环境变量注入，不得写死在源码或默认配置中。"
+}

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "driver": "QMYSQL",
+  "host": "${SKETCHCAD_DB_HOST}",
+  "port": 3306,
+  "database": "${SKETCHCAD_DB_NAME}",
+  "username": "${SKETCHCAD_DB_USER}",
+  "password": "${SKETCHCAD_DB_PASSWORD}",
+  "migrationFile": "sql/mysql/001_init_collab_schema.sql",
+  "description": "服务端数据库配置模板。实际凭据不得写入源码，部署时通过环境变量或受保护配置文件注入。"
+}

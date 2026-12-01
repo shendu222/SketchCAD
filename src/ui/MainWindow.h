@@ -95,6 +95,8 @@ private:
     LayerPanel* layerPanel_;
     StandardsPanel* standardsPanel_ = nullptr;   // 工程制图合规检查面板（STDCHECK 结果）
     QDockWidget*   standardsDock_ = nullptr;
+    class CollabPanel* collabPanel_ = nullptr;    // P9-06 协同面板（仅启用协同时创建）
+    QDockWidget* collabDock_ = nullptr;
     DesignCenterPanel* designPanel_;          // 设计中心面板（块表树 + 外部块库）
     StdPartTemplateDialog* stdTplDialog_ = nullptr; // 标准件模板库对话框（非模态，状态保留）
     class StdPartTemplatePanel* stdTplPanel_ = nullptr; // 对话框内嵌面板（供既有槽复用）

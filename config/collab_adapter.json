@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "enabled": false,
+  "mode": "disabled",
+  "description": "P9-02 协同适配层运行时开关。默认关闭；关闭时不得加载协同适配层，现状版单机行为保持 P9-01 基线。"
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": "v1",
+  "host": "127.0.0.1",
+  "port": 18080,
+  "database": {
+    "driver": "QMYSQL",
+    "host": "${SKETCHCAD_DB_HOST}",
+    "port": 3306,
+    "name": "${SKETCHCAD_DB_NAME}",
+    "user": "${SKETCHCAD_DB_USER}",
+    "password": "${SKETCHCAD_DB_PASSWORD}"
+  },
+  "note": "数据库凭据仅通过环境变量注入；当前 MVP 使用 P9-03 的内存协同仓库，真实 MySQL 仓库待凭据补齐后接入。"
+}

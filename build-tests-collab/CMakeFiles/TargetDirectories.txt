@@ -1,0 +1,12 @@
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/sketchcad_collab_adapter.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/adapter_contract_test.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/desktop_collab_e2e.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/test.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/edit_cache.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/rebuild_cache.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/sketchcad_collab_adapter_autogen_timestamp_deps.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/sketchcad_collab_adapter_autogen.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/adapter_contract_test_autogen_timestamp_deps.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/adapter_contract_test_autogen.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/desktop_collab_e2e_autogen_timestamp_deps.dir
+D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-collab/CMakeFiles/desktop_collab_e2e_autogen.dir
