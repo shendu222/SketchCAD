@@ -214,13 +214,43 @@ QJsonObject BackendServices::listStdPartTemplates(const QString& token) const {
     return object;
 }
 
+QJsonObject BackendServices::parsePoint(const QString& token, const QString& text,
+                                        double baseX, double baseY) {
+    const QJsonObject user = requireUser(token);
+    if (!user.value("valid").toBool()) return user;
+
+    const QJsonObject parsed = coreAdapter_.parsePoint(text, baseX, baseY);
+    QJsonObject object;
+    object.insert("status", parsed.value("ok").toBool() ? QStringLiteral("ok") : QStringLiteral("error"));
+    if (parsed.value("ok").toBool()) {
+        object.insert("point", parsed.value("point"));
+    } else {
+        object.insert("code", parsed.value("errorCode").toString());
+        object.insert("message", QStringLiteral("invalid point syntax"));
+    }
+    return object;
+}
+
 QJsonObject BackendServices::aiComplete(const QString& token,
                                         const QString& prompt,
-                                        bool confirmed) {
+                                        bool confirmed,
+                                        bool resolveOnly) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
     if (!PermissionService::can(auth_.authenticateToken(token), "execute", false)) {
         return forbidden("execute");
+    }
+
+    // resolveOnly：三形态归一后只回传命令行，由前端统一 runToken 执行并走确认流程。
+    if (resolveOnly) {
+        const AiOrchestrationResult resolved = ai_.resolve(prompt);
+        QJsonObject object;
+        object.insert("status", resolved.ok ? QStringLiteral("ok") : QStringLiteral("error"));
+        object.insert("source", resolved.source);
+        object.insert("command", resolved.commandLine);
+        object.insert("code", resolved.errorCode);
+        object.insert("message", resolved.message);
+        return object;
     }
 
     const AiOrchestrationResult result = ai_.run(prompt, confirmed);

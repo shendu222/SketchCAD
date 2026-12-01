@@ -139,12 +139,17 @@ void HttpServer::handleRequest(QTcpSocket* socket,
         response = services_.executeCommand(token,
                                             body.value("command").toString(),
                                             body.value("confirmed").toBool());
+    } else if (route == "/v1/commands/parse-point" && method == "POST") {
+        response = services_.parsePoint(token, body.value("text").toString(),
+                                        body.value("baseX").toDouble(),
+                                        body.value("baseY").toDouble());
     } else if (route == "/v1/stdpart/templates" && method == "GET") {
         response = services_.listStdPartTemplates(token);
     } else if (route == "/v1/ai/completions" && method == "POST") {
         response = services_.aiComplete(token,
                                         body.value("prompt").toString(),
-                                        body.value("confirmed").toBool());
+                                        body.value("confirmed").toBool(),
+                                        body.value("resolveOnly").toBool());
     } else if (route == "/v1/documents/save" && method == "POST") {
         response = services_.saveDocument(token,
                                           body.value("drawingId").toString(),

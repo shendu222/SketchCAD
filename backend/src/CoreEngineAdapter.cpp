@@ -94,6 +94,23 @@ struct CoreEngineAdapter::Impl {
 CoreEngineAdapter::CoreEngineAdapter() : impl_(std::make_unique<Impl>()) {}
 CoreEngineAdapter::~CoreEngineAdapter() = default;
 
+QJsonObject CoreEngineAdapter::parsePoint(const QString& text, double baseX, double baseY) {
+    QJsonObject result;
+    SketchCAD::Vec3 world;
+    // 唯一换算入口在 PC 核心：Web 不重写 x,y / @dx,dy / d<a / @d<a 语法。
+    const bool ok = impl_->model.parsePointToWorld(text, SketchCAD::Vec3(baseX, baseY, 0.0), world);
+    result.insert(QStringLiteral("ok"), ok);
+    if (ok) {
+        QJsonObject point;
+        point.insert(QStringLiteral("x"), world.x);
+        point.insert(QStringLiteral("y"), world.y);
+        result.insert(QStringLiteral("point"), point);
+    } else {
+        result.insert(QStringLiteral("errorCode"), QStringLiteral("INVALID_POINT"));
+    }
+    return result;
+}
+
 CommandExecutionResult CoreEngineAdapter::execute(const QString& commandLine) {
     CommandExecutionResult result;
     result.commandLine = commandLine;

@@ -33,9 +33,11 @@ public:
                                const QString& commandLine,
                                bool confirmed);
     QJsonObject listStdPartTemplates(const QString& token) const;
+    QJsonObject parsePoint(const QString& token, const QString& text, double baseX, double baseY);
     QJsonObject aiComplete(const QString& token,
                            const QString& prompt,
-                           bool confirmed);
+                           bool confirmed,
+                           bool resolveOnly = false);
     QJsonObject saveDocument(const QString& token,
                              const QString& drawingId,
                              int revision,

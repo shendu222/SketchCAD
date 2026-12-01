@@ -214,6 +214,24 @@ try {
   check(drawnLines.length >= 3,
     `three clients drew different lines without overwriting each other (lines=${drawnLines.length})`);
 
+  // M5：命令行整行绘制与鼠标绘制走同一核心解释器，结果坐标必须一致。
+  await pageA.click('#join-session-button');
+  await waitForStatus(pageA, 'synced');
+  await pageA.fill('#command-input', 'line 8,8 12,8');
+  await pageA.press('#command-input', 'Enter');
+  await pageA.waitForFunction(
+    () => window.__sketchcadDebug.store.state.lastCommandGeometry?.elements.some(
+      (element) => element.type === 'line' &&
+        Math.abs(element.points?.[0]?.x - 8) < 1e-6 &&
+        Math.abs(element.points?.[0]?.y - 8) < 1e-6 &&
+        Math.abs(element.points?.[1]?.x - 12) < 1e-6 &&
+        Math.abs(element.points?.[1]?.y - 8) < 1e-6,
+    ),
+    null,
+    { timeout: 15000 },
+  );
+  check(true, 'command-line drawing produces the same core geometry as mouse drawing');
+
   await pageA.click('#language-button');
   check((await pageA.textContent('#language-button')) === '中文',
         'language switch changes UI labels');

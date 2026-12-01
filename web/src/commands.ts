@@ -2,7 +2,7 @@ import type { ApiClient } from './api';
 import { canUse } from './permissions';
 import { AppStore, type GeometryData } from './state';
 
-export type CommandSource = 'menu' | 'canvas' | 'command-line';
+export type CommandSource = 'menu' | 'canvas' | 'command-line' | 'ai';
 
 export interface RunContext {
   source: CommandSource;

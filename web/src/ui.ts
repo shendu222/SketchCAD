@@ -1,8 +1,10 @@
 import type { ApiClient } from './api';
+import { CommandHistory, completePrefix, DRAW_OPTIONS, formatOptionPrompt, matchOption } from './commandLine';
 import { asGeometry, createCommandBus, type CommandSource } from './commands';
 import { conflictFromError, isConflictError } from './conflict';
 import { InteractionMachine, type InteractionContext, type Point } from './interaction';
 import {
+  commandEntries,
   commandsByCategory,
   evaluateFeature,
   featureCommand,
@@ -75,9 +77,11 @@ export function mountApp(
         <section class="panel">
           <h2 data-i18n="command">命令</h2>
           <div class="row">
-            <input id="command-input" value="line 0,0 10,0" />
+            <input id="command-input" value="line 0,0 10,0"
+              placeholder="输入命令 (如 line 0,0 10,0) — 输入 help 查看, Tab 补全, ↑↓ 历史" />
             <button id="execute-command-button" data-i18n="execute">执行</button>
           </div>
+          <p id="command-hint" class="status"></p>
           <div id="confirmation-panel" hidden>
             <span id="confirmation-message"></span>
             <button id="confirm-danger-button">确认执行</button>
@@ -279,6 +283,7 @@ export function mountApp(
 
   const activateTool = (tool: string): void => {
     machine.onActivate(tool);
+    lastInputPoint = null; // 新工具重置相对坐标基准点（PC setLastInputPointWorld 语义）
     element<HTMLSelectElement>('canvas-tool').value = tool;
   };
 
@@ -479,6 +484,9 @@ export function mountApp(
       `提示：${machine.prompt()} · 正交=${machine.state.ortho ? '开' : '关'} · ` +
       `栅格=${machine.state.snapMode === 'grid' ? '开' : '关'} · ` +
       `极轴=${machine.state.polar ? '开' : '关'}`;
+    // 绘制期选项提示：与 PC CommandLine::updatePlaceholder 的分段提示一致。
+    element<HTMLParagraphElement>('command-hint').textContent =
+      machine.state.activeTool === 'select' ? '' : formatOptionPrompt(DRAW_OPTIONS);
     renderPending();
     renderHistory();
     renderAudit();
@@ -662,22 +670,123 @@ export function mountApp(
     }
   };
 
+  // ---- PC CommandLine 对齐：会话历史 / Tab 补全 / 绘制期选项与坐标注入 ----
+  // 历史与 AppSettings.recentCommands 对齐：sessionStorage，最多 50 条。
+  const commandHistory = new CommandHistory(
+    typeof sessionStorage === 'undefined' ? null : sessionStorage,
+  );
+  let completionNames: string[] = [];
+  let lastInputPoint: Point | null = null;
+
+  const loadCompletions = async (): Promise<string[]> => {
+    if (completionNames.length > 0) return completionNames;
+    try {
+      const catalog = await api.listCommands();
+      completionNames = catalog.commands;
+    } catch {
+      completionNames = commandEntries.map((entry) => entry.name);
+    }
+    return completionNames;
+  };
+
+  // 绘制期选项：与 PC GraphicsView::applyCommandOption 的 U=放弃上一点 / C=闭合一致。
+  const applyDrawOption = (key: string): void => {
+    const result = key === 'ENTER'
+      ? machine.onOption('ENTER')
+      : key === 'ESC' ? machine.onOption('ESC') : { cancel: false };
+    if (key === 'U') {
+      machine.state.pendingPts.pop();
+      machine.state.previewElements = [];
+      renderer.setPreview([]);
+    } else if (key === 'C' && machine.state.pendingPts.length >= 2) {
+      machine.state.pendingPts.push({ ...machine.state.pendingPts[0] });
+    } else if (key === 'ESC') {
+      lastInputPoint = null;
+    }
+    renderer.setPreview(machine.state.previewElements);
+    if (result.token) void runToken(result.token, 'command-line');
+  };
+
+  // 坐标字符串不在此解析：后端核心 SketchModel::parsePointToWorld 是唯一换算入口。
+  const injectCoordinate = async (text: string): Promise<boolean> => {
+    const base = lastInputPoint ?? { x: 0, y: 0 };
+    try {
+      const parsed = await api.parsePoint(text, base.x, base.y);
+      if (!parsed.point) return false;
+      const point = { x: parsed.point.x, y: parsed.point.y };
+      lastInputPoint = point;
+      const result = machine.onPoint(point, context());
+      renderer.setPreview(machine.state.previewElements);
+      markAction();
+      store.patch({ statusMessage: `>> ${text}  [坐标输入]` });
+      if (result.token) void runToken(result.token, 'command-line');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const submitCommandLine = async (): Promise<void> => {
+    const input = element<HTMLInputElement>('command-input');
+    const raw = input.value.trim();
+
+    // 空输入：重复上一条成功命令（对应 AutoCAD 空格/回车重复）。
+    if (!raw) {
+      const last = commandHistory.last;
+      input.value = '';
+      if (last) {
+        commandHistory.add(last);
+        await runToken(last, 'command-line');
+      }
+      return;
+    }
+
+    // 绘制期：选项关键字优先，其次坐标；两者都不命中才按整行命令执行。
+    if (machine.state.activeTool !== 'select') {
+      const key = matchOption(raw, DRAW_OPTIONS);
+      if (key) {
+        commandHistory.add(raw);
+        applyDrawOption(key);
+        markAction();
+        input.value = '';
+        store.patch({ statusMessage: `>> ${raw}  [选项 ${key}]` });
+        return;
+      }
+      if (await injectCoordinate(raw)) {
+        commandHistory.add(raw);
+        input.value = '';
+        return;
+      }
+    }
+
+    commandHistory.add(raw);
+    input.value = '';
+    await runToken(raw, 'command-line');
+  };
+
   const runCommand = async (
     command: string,
     source: CommandSource = 'command-line',
   ): Promise<void> => {
+    commandHistory.add(command);
     await runToken(command, source);
   };
 
+  // AI 三形态（function calling / structured JSON / 裸命令行）由后端 resolve 归一，
+  // 再统一路由到 runToken；危险命令因此走同一 CONFIRMATION_REQUIRED 二次确认流程。
   const runAi = async (): Promise<void> => {
-    lastActionAt = Date.now();
+    markAction();
     try {
-      const result = await api.aiComplete(element<HTMLInputElement>('ai-prompt').value);
-      store.patch({
-        geometry: asGeometry(result.geometry),
-        statusMessage: `AI ${result.source}: ${result.command}`,
-      });
-      localGeometryDirty = true;
+      const resolved = await api.aiComplete(element<HTMLInputElement>('ai-prompt').value, false, true);
+      if (!resolved.command) {
+        store.patch({ statusMessage: resolved.message || 'AI 未返回可执行命令' });
+        return;
+      }
+      const result = await runToken(resolved.command, 'ai');
+      if (result.ok) {
+        commandHistory.add(resolved.command);
+        store.patch({ statusMessage: `AI ${resolved.source}: ${resolved.command}` });
+      }
     } catch (error) {
       store.patch({ statusMessage: (error as Error).message });
     }
@@ -813,13 +922,38 @@ export function mountApp(
   element<HTMLButtonElement>('create-session-button').addEventListener('click', () => { markAction(); void createSession(); });
   element<HTMLButtonElement>('join-session-button').addEventListener('click', () => { markAction(); void joinSession(); });
   element<HTMLButtonElement>('execute-command-button').addEventListener('click', () => {
-    void runCommand(element<HTMLInputElement>('command-input').value);
+    void submitCommandLine();
   });
-  // 修复命令行回车无效：输入完命令按 Enter 与点击「执行」走同一路径。
-  element<HTMLInputElement>('command-input').addEventListener('keydown', (event) => {
+  // PC CommandLine::keyPressEvent 对齐：Enter 提交 / Tab 补全 / ↑↓ 历史 / 空输入空格重复。
+  element<HTMLInputElement>('command-input').addEventListener('keydown', async (event) => {
+    const input = event.currentTarget as HTMLInputElement;
     if (event.key === 'Enter') {
       event.preventDefault();
-      void runCommand(element<HTMLInputElement>('command-input').value);
+      void submitCommandLine();
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const names = await loadCompletions();
+      const prefix = input.value.trim().toLowerCase();
+      const candidates = names.filter((name) => name.toLowerCase().startsWith(prefix));
+      if (candidates.length > 0) {
+        const completed = completePrefix(candidates, input.value);
+        input.value = completed;
+        element<HTMLParagraphElement>('command-hint').textContent =
+          candidates.length === 1 ? '' : `候选: ${candidates.slice(0, 8).join(' ')}`;
+      }
+      return;
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      const value = event.key === 'ArrowUp' ? commandHistory.previous() : commandHistory.next();
+      if (value !== null) input.value = value;
+      return;
+    }
+    if (event.key === ' ' && input.value.trim() === '') {
+      event.preventDefault();
+      void submitCommandLine();
     }
   });
   element<HTMLButtonElement>('confirm-danger-button').addEventListener('click', () => {
@@ -1167,6 +1301,7 @@ export function mountApp(
   window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
   buildMenubar();
   buildCanvasTools();
+  void loadCompletions(); // 预热后端命令目录，Tab 首次补全无需等待
   render();
   return { renderer, machine, bus };
 }

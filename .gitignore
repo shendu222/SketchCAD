@@ -10,6 +10,7 @@ dist/
 AWX_CAD_Lib/
 libredwg/
 tools/
+tests/
 
 # ===== 测试运行临时输出 =====
 *.o.txt

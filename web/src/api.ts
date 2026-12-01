@@ -78,8 +78,19 @@ export class ApiClient {
     return this.request('POST', '/v1/commands/execute', { command, confirmed });
   }
 
-  aiComplete(prompt: string, confirmed = false): Promise<{ source: string; command: string; geometry: unknown }> {
-    return this.request('POST', '/v1/ai/completions', { prompt, confirmed });
+  // 坐标语法由后端核心 SketchModel::parsePointToWorld 解析，前端只透传字符串与基准点。
+  parsePoint(text: string, baseX: number, baseY: number): Promise<{ point: { x: number; y: number } }> {
+    return this.request('POST', '/v1/commands/parse-point', { text, baseX, baseY });
+  }
+
+  // resolveOnly=true 时后端只归一化 AI 三形态为命令行、不执行；
+  // 前端再把命令行交给统一的 runToken 入口，保证确认流程一致。
+  aiComplete(
+    prompt: string,
+    confirmed = false,
+    resolveOnly = false,
+  ): Promise<{ source: string; command: string; geometry?: unknown; message?: string }> {
+    return this.request('POST', '/v1/ai/completions', { prompt, confirmed, resolveOnly });
   }
 
   standardPartTemplates(): Promise<{ catalogVersion: string; categoryCount: number }> {

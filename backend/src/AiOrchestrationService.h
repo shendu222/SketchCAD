@@ -29,6 +29,8 @@ class AiOrchestrationService {
 public:
     AiOrchestrationService(CommandGateway& gateway, IAiProvider& provider);
 
+    // 只做三形态归一，不执行命令（Web 统一命令入口使用）。
+    AiOrchestrationResult resolve(const QString& prompt);
     AiOrchestrationResult run(const QString& prompt, bool confirmed = false);
 
 private:

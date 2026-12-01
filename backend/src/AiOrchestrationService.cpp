@@ -19,7 +19,7 @@ AiOrchestrationService::AiOrchestrationService(CommandGateway& gateway,
                                                IAiProvider& provider)
     : gateway_(gateway), provider_(provider) {}
 
-AiOrchestrationResult AiOrchestrationService::run(const QString& prompt, bool confirmed) {
+AiOrchestrationResult AiOrchestrationService::resolve(const QString& prompt) {
     AiOrchestrationResult result;
     const QString response = provider_.complete(prompt).trimmed();
 
@@ -44,6 +44,17 @@ AiOrchestrationResult AiOrchestrationService::run(const QString& prompt, bool co
         result.commandLine = response;
     }
 
+    result.ok = !result.commandLine.isEmpty();
+    if (!result.ok) {
+        result.errorCode = "AI_UNSUPPORTED_SHAPE";
+        result.message = "AI response has no runnable command";
+    }
+    return result;
+}
+
+AiOrchestrationResult AiOrchestrationService::run(const QString& prompt, bool confirmed) {
+    AiOrchestrationResult result = resolve(prompt);
+    if (!result.ok) return result;
     result.execution = gateway_.execute(result.commandLine, confirmed);
     result.ok = result.execution.ok;
     result.errorCode = result.execution.errorCode;
