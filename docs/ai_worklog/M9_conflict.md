@@ -2,74 +2,117 @@
 
 > 任务：实现可验证的乐观并发冲突处理、真实事务与用户可恢复的冲突流程。
 > 项目根目录：`d:/01-CAD/02-avticationCAD/sketch-cad-cpp`
+> 本版为按任务 7 节要求重放核对后的终版：主体早已落地，本轮补齐「confirm/reject 四字段统一校验」、
+> 「Web 放弃选项 + 实体级提示」，并刷新全部验收数字。
 
 ## 1. 现有并发控制证据与缺口
 
-- 服务端采用**乐观并发 + 版本号**：`src/server/CollabServerService.cpp` 的 `submitChange` 用 `change.expectedRevision != current.revision` 拒绝（返回 `Conflict`）；`confirmChange` 在合并前再次校验 `change.expectedRevision == current.revision`，不符则 `Conflict`。这是"先确认者胜、后者显式失败"模型，没有 OT/CRDT/实体锁。
-- 幂等：`src/server/InMemoryCollabRepository.cpp:121-132` 的 `insertPendingChange` 用 `sessionId|idempotencyKey` 去重，重复键返回 false → 上层映射为 `Conflict`。
-- **缺口 1（伪回滚）**：`InMemoryCollabRepository::rollback()`（原 35-42 行）只把 `inTransaction_ = false`，不撤销事务内已写入的数据。意味着 `confirmChange` 中途失败时，已 `insertFormalVersion`/`updateDrawingCurrentRevision`/`setPendingStatus` 的写入不会被回退，事务语义是假的。
-- **缺口 2（无并发互斥）**：`beginTransaction` 仅靠 `inTransaction_` 布尔值判重，没有线程级互斥；并发请求可交错读改写，理论上两个确认可能同时推进版本。
-- **缺口 3（字段校验不完整）**：`submitChange` 只校验 `changeId`/`idempotencyKey` 非空，未校验 `contentHash`，空哈希载荷可被静默接受。
-- **缺口 4（前端无恢复流程）**：`web/src/ui.ts` 的提交/确认失败只写 `statusMessage`，没有针对 `Conflict(4)` 的可恢复提示、重载与重提交流程。
+- **版本校验证据**：`src/server/CollabServerService.cpp` 的 `submitChange` 与 `confirmChange` 均以
+  `change.expectedRevision != current.revision` 判定 `Conflict`（`:68-69`、`:132-135`）；提交侧用
+  `sessionId|idempotencyKey` 去重（`:76-78` → `InMemoryCollabRepository.cpp:121-132`）。
+  模型是「先确认者胜，后者显式 Conflict」，无 OT/CRDT/实体锁。
+- **原缺口（均已修复）**：
+  1. `InMemoryCollabRepository::rollback()` 旧实现只把 `inTransaction_=false`，不撤销写入 → 伪事务。
+  2. `beginTransaction()` 旧实现只靠布尔标志，无线程互斥 → 并发读改写可交错。
+  3. 旧 `submitChange` 只校验 `changeId/idempotencyKey`，空 `contentHash` 可静默入库。
+  4. Web 侧旧 `submitPending/confirmChange/rejectChange` 失败只写 `statusMessage`，无恢复入口。
+- **本轮新发现的残留缺口（本轮已修）**：
+  5. `confirmChange/rejectChange` 从仓库取出历史变更后不复核四字段——若幂等键去重库中存在缺字段的
+     脏记录，`confirm` 会把空 `contentHash` 提升为正式版本，`reject` 也不报错。
+  6. Web 冲突面板只有「重新加载版本并重试」，没有「放弃本次变更」选项，违背指令 4 的二选一要求。
+  7. 冲突提示只有版本数字，没有「哪些图元被同时编辑」的实体级信息。
 
 ## 2. 为何选择乐观并发 + 主客户端仲裁，而非直接引入 CRDT
 
-- 现状模型是"提交待确认变更 → 主客户端确认 → revision+1"，单写者（主客户端）串行化确认，天然具备版本总序；乐观并发只需在提交/确认时用 `expectedRevision` 比对即可判定冲突。
-- CRDT 需要重新设计图元合并语义（线/圆/矩形/标准件、删除、图层归属）并改动 `SketchModel`/`Element` 的核心数据模型，成本高且无法保证与 PC 单机引擎"逐点一致"的验收约束（M1 已确立核心输出必须与 PC 同源）。
-- 因此保留乐观并发，补强两点使其可验证：**真实事务回滚** 与 **提交/确认的显式冲突与 rebase 流程**。实体级并发边界见第 7 节遗留。
+- 现状是「提交待确认变更 → 主客户端确认 → revision+1」，确认动作由主客户端串行化，天然存在版本总序；
+  乐观并发只需在提交/确认两处比对 `expectedRevision` 即可判定冲突，语义完备且可验证。
+- CRDT 需要为线/圆/矩形/样条/标注/块等全部图元定义合并格与删除语义，并改动 `SketchModel/Element`
+  核心数据模型；M1 已确立「核心输出必须与 PC 单机引擎逐点一致」，引入 CRDT 会破坏这一约束，
+  且现有 `src/collab/ICollabAdapter.h` 三端纯 C++17 契约也不包含 CRDT 载荷。
+- 因此保留乐观并发，补强三件事使其「可验证、可恢复、无静默覆盖」：真实事务、四字段统一校验、
+  Web 冲突面板的 rebase/放弃二选一。实体级细粒度合并不是本次目标，见第 7 节。
 
 ## 3. 真实事务与伪回滚的修复方式
 
-- `InMemoryCollabRepository` 增加 `Snapshot`（捕获全部容器：`sessions_/versions_/pending_/idempotencyKeys_/currentRevisions_/audits_/exports_`）：
-  - `beginTransaction()`：获取 `txMutex_`（事务级互斥），`capture()` 快照，`inTransaction_=true`。
-  - `commit()`：丢弃快照，`commitCount_++`，释放 `txMutex_`。
-  - `rollback()`：`restore(snapshot_)` 整段恢复，`rollbackCount_++`，释放 `txMutex_`。
-- 效果：`confirmChange` 中"正式版本写入 + 当前版本指针推进 + pending 状态置 confirmed + 审计追加"在事务内原子提交；任一步失败则整体回滚，不再留下半写状态。`txMutex_` 串行化并发请求的读改写序列，两个并发确认同一变更只有一个成功、另一个 `Conflict`。
-- `submitChange` 补 `contentHash` 非空校验；`BackendServices::submitChange` 显式校验 `changeId/idempotencyKey/expectedRevision/contentHash` 四字段存在性，缺失返回 `InvalidArgument(2)`。
+- `InMemoryCollabRepository`（`src/server/InMemoryCollabRepository.h/.cpp`）增加 `Snapshot`：
+  捕获 `sessions_/versions_/pending_/idempotencyKeys_/currentRevisions_/audits_/exports_` 全部容器。
+  - `beginTransaction()`：`txMutex_.lock()` 串行化并发请求，`capture()` 全量快照，`inTransaction_=true`。
+  - `commit()`：丢弃快照、`commitCount_++`、释放 `txMutex_`。
+  - `rollback()`：`restore(snapshot_)` 整段恢复、`rollbackCount_++`、释放 `txMutex_`。
+- `CollabServerService::confirmChange` 在一个事务内完成：`insertFormalVersion` +
+  `updateDrawingCurrentRevision` + `setPendingStatus("confirmed")` + 两条审计追加 + `commit`；
+  任一步失败即 `rollback`，不留半写状态。`submitChange`、`rejectChange` 同样全程事务包裹。
+- 四字段统一校验（指令 2）：
+  - `submitChange`：`changeId/idempotencyKey/contentHash` 非空 + `expectedRevision` 版本比对，
+    缺失返回 `InvalidArgument(2)`，版本不符返回 `Conflict(4)`。
+  - `BackendServices::submitChange`：HTTP 入口额外校验 JSON 四字段存在性，缺失 `InvalidArgument`。
+  - **本轮补齐**：`confirmChange/rejectChange` 从仓库取回变更后同样复核四字段
+    （`changeId/idempotencyKey/contentHash` 非空、`expectedRevision >= 0`），不满足即回滚并返回
+    `InvalidArgument`，脏记录保持 `pending` 且版本不变。
 
 ## 4. 冲突恢复 UI 的状态机
 
-- 新增 `web/src/conflict.ts`：`isConflictError(error)`（`ApiError.code === 4`）与 `conflictFromError(error, changeId, fromRevision, toRevision) → ConflictState`。
-- `web/src/state.ts` 新增 `ConflictState { message, changeId, fromRevision, toRevision }` 与 `AppState.conflict`。
-- `web/src/ui.ts` 的 `submitPending/confirmChange/rejectChange` 捕获 `Conflict(4)` 后：先 `refresh()` 拉取服务端新 revision，再把冲突写入 `store.conflict` 并显示冲突面板；冲突面板提供"重新加载版本并重试"按钮，点击后再次 `refresh()` 并清除冲突，用户即可基于新 revision 重新提交。非冲突错误仍只写 `statusMessage`。
-- 服务端仍是唯一权威：前端不本地合并几何，只是把"版本不符"翻译成可操作的 rebase 提示，杜绝静默覆盖。
+```
+空闲 ──submit/confirm/reject 返回 Conflict(4)──▶ 冲突态
+                                                  ├─ 先 refresh() 拉取服务端新 revision
+                                                  ├─ 展示 conflict 面板（版本 r_from→r_to + 涉及图元 id）
+                                                  ├─[重新加载版本并重试]→ refresh() → 清除冲突 → 用户可基于新 revision 重新提交
+                                                  └─[放弃本次变更]→ 清空 pending/undo、refresh() → 回到服务端正式版本（不提交、不覆盖）
+非 Conflict 错误 → 仅 statusMessage，不进入冲突态
+```
+
+- `web/src/conflict.ts`：`isConflictError`（`ApiError.code===4`）、
+  `conflictFromError(error, changeId, fromRevision, toRevision, entityIds)` → `ConflictState`；
+  `changedEntityIds(geometry)` 从本地几何提取图元 id 作为实体级提示。
+- `web/src/state.ts`：`ConflictState` 增 `entityIds?: string[]`。
+- `web/src/ui.ts`：三处冲突捕获均传入 `changedEntityIds(store.state.geometry)`；面板渲染
+  「涉及图元：…（另一客户端可能正在编辑同一图元）」；新增 `discard-conflict-button` 接线——
+  清 `pendingLayers`/撤销栈后 `refresh()`，明确不向服务端写任何内容。
+- 服务端仍是唯一权威：前端不本地合并几何、不静默覆盖，只把版本不符翻译成可操作的二选一恢复入口。
 
 ## 5. 修改文件清单
 
-- `src/server/InMemoryCollabRepository.h`、`.cpp`：真实事务（快照 + 恢复）与 `std::mutex` 事务互斥。
-- `src/server/CollabServerService.cpp`：`submitChange` 补 `contentHash` 四字段校验。
-- `backend/src/BackendServices.cpp`：`submitChange` 补四字段存在性校验，缺失返回 `InvalidArgument(2)`。
-- `web/src/conflict.ts`（新增）：冲突分类与 `ConflictState` 构造。
-- `web/src/state.ts`：`ConflictState` + `AppState.conflict`。
-- `web/src/ui.ts`：冲突面板、`submitPending/confirmChange/rejectChange` 的 Conflict 捕获与可恢复流程、重载按钮。
-- `backend/tests/backend_contract_test.cpp`：四字段校验、A/B 冲突与 rebase、幂等、拒绝不改版本、三端 revision 一致。
-- `tests/server/server_contract_test.cpp`：真实回滚、并发确认只产生一个版本。
-- `web/tests/conflict.test.ts`（新增）：冲突分类/映射与冲突面板渲染。
+- `src/server/InMemoryCollabRepository.h/.cpp`：`Snapshot` 快照/恢复 + `std::mutex` 事务互斥（真实回滚）。
+- `src/server/CollabServerService.cpp`（本轮改动）：`confirmChange/rejectChange` 补四字段复核与回滚。
+- `backend/src/BackendServices.cpp`：HTTP 入口四字段存在性校验 + 冲突码映射。
+- `web/src/conflict.ts`（本轮改动）：`entityIds` 参数与 `changedEntityIds()`。
+- `web/src/state.ts`（本轮改动）：`ConflictState.entityIds`。
+- `web/src/ui.ts`（本轮改动）：实体级提示渲染、`discard-conflict-button` 面板与接线、三处传参。
+- `web/tests/conflict.test.ts`（本轮改动）：实体 id 映射、面板实体提示与放弃按钮可见性断言。
+- `tests/server/server_contract_test.cpp`（本轮改动）：脏记录 confirm/reject 均须 `InvalidArgument`、
+  事务回滚后保持 `pending` 与版本不变。
+- `backend/tests/backend_contract_test.cpp`：四字段校验、A/B 冲突与 rebase、幂等、拒绝不改版本、三端一致。
+- `docs/ai_worklog/M9_conflict.md`：本文件（7 节终版）。
 
 ## 6. 测试命令与结果
 
-```bash
-cmake --build build-backend && ctest --test-dir build-backend --output-on-failure
-# 1/1 Passed；backend_contract_test 新增 M9 断言全 PASS
+| 命令 | 结果 |
+| --- | --- |
+| `cmake --build build-backend --target sketchcad_backend -j 4` | 退出码 0 |
+| `ctest --test-dir build-backend --output-on-failure` | **1/1 Passed**（backend_contract，3.06 s） |
+| `cmake --build build-tests-server && ctest --test-dir build-tests-server --output-on-failure` | **1/1 Passed**（server_contract，2.81 s；含新增脏记录四字段断言） |
+| `cd web && npm test` | **17 文件 / 156 项全 PASS**（exit 0；`conflict.test.ts` 5 项） |
+| `cd web && npm run build` | 退出码 0，产物 107.53 kB（gzip 36.29 kB） |
+| `cd web && npm run e2e` | **failures=0**（exit 0） |
 
-cmake --build build-tests-server && ctest --test-dir build-tests-server --output-on-failure
-# 1/1 Passed；server_contract_test 新增真实回滚 + 并发确认断言全 PASS
+backend_contract 关键断言（既有，本轮复验）：
+`client B confirm returns Conflict after A wins`、`client B rebases on new revision`、
+`duplicate idempotency key does not create a second pending change`、
+`reject does not change revision`、`three ends read identical revision from server authority`。
 
-cd web && npm run build && npm test && npm run e2e
-```
+server_contract 关键断言：`rollback truly undoes inserted version`、`exactly one concurrent confirm succeeds`、
+`concurrent confirm advances revision exactly once`、本轮新增
+`confirm/reject rejects stored change missing contentHash` 与回滚后 `pending` 保持断言。
 
-- `npm run build`（`tsc --noEmit && vite build`）：退出码 0。
-- `npm test`：9 个文件 37 项测试全部 PASS（新增 `conflict.test.ts` 4 项）。运行期仍出现一次 Vitest 写临时文件 `EPERM`（`resolveConfig.RxKrDli4.js`），为仓库既有 IDE safe-delete shim 环境问题，非断言失败，退出码 0。
-- `npm run e2e`：23 项全 PASS、`failures=0`、退出码 0。
-- 关键断言输出：
-  - `submit without contentHash returns InvalidArgument`
-  - `client B confirm returns Conflict after A wins`、`client B rebases on new revision`
-  - `duplicate idempotency key does not create a second pending change`
-  - `reject does not change revision`、`three ends read identical revision`
-  - `rollback truly undoes inserted version`、`exactly one concurrent confirm succeeds`、`concurrent confirm advances revision exactly once`
+Web 单测关键断言：`carries entity ids into the conflict state`、`conflict-entities` 含 `3, 5`、
+`discard-conflict-button` 存在。
 
 ## 7. 未解决的实体级并发边界
 
-- 本次实现的是"版本级"冲突：两个变更基于不同 `expectedRevision` 时，后确认者收到 `Conflict` 并可 rebase；但**同一图元的并发编辑**（例如 A/B 各画一条线、各自 `expectedRevision` 相同、两者 payload 都含对同一条线的不同修改）在"版本级"下是整体冲突（后确认者 rebase），没有做实体级细粒度合并或实体锁/租约。
-- 当前无法在无提示的情况下"覆盖彼此的同一图元修改"——后确认者必然收到 `Conflict`，符合 M9 最低验收（两个客户端不能无提示地覆盖彼此同一图元）；但尚未提供"仅冲突图元"的提示粒度或实体租约。
-- `InMemoryCollabRepository` 仍是内存实现；`sql/mysql/001+002` 的真事务由 M11 落地（当前 MySQL 实测仍 BLOCKED，无凭据）。
+- 当前是「版本级」并发控制：两个变更基于不同 `expectedRevision` 时后确认者 `Conflict` 并可 rebase；
+  **同一图元被两客户端同时编辑**时，后确认者必然整体 `Conflict`（配合第 4 节的实体 id 显式提示），
+  因此不会出现「无提示互相覆盖」，满足指令 5 的最低验收。
+- 尚未实现：按实体粒度的冲突提示（只列出真正冲突的图元，而非本次提交涉及的全部图元）、
+  实体锁/租约（lease TTL 与自动续期）、字段级/几何级三方合并。
+- `InMemoryCollabRepository` 仍为内存实现，服务重启后 pending/审计等内存态不保留；
+  MySQL 侧当前仅持久化 users 与 collab_sessions（M9 新任务对接范围），正式版本/审计的落库由后续里程碑处理。

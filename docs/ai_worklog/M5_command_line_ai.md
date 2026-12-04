@@ -88,3 +88,65 @@ Web `runAi()`：先 `api.aiComplete(prompt, false, true)` 取归一化命令行�
 2. AI 后端仍为 `MockAiProvider`，三形态覆盖依赖 prompt 中的 `tool` / `json` 关键字；接入真实模型时需保证返回结构符合 `runSketchCommand` 或 `{"command": ...}` 约定。
 3. 历史持久化使用 `sessionStorage`（关闭标签页即清空），与 PC 的 `AppSettings` 磁盘持久化不同；如需跨会话保留应改为 `localStorage`。
 4. 坐标解析端点目前只返回 x/y，未返回 UCS 标识；若后续 Web 引入多 UCS 切换，需要扩展返回结构。
+
+## 8. 第二轮语义对齐（2026-12-03）
+
+> 范围：按任务要求对 PC `CommandLine.cpp:31-179` 逐项复核，修复三处语义差距，并补齐对应测试。
+> 说明：第一轮记录的 76 项测试为当时快照；项目其后演进，本轮全量结果为 16 文件 / 134 项。
+
+### 8.1 复核结论（PC 能力 × 当前 Web 状态）
+
+| PC 能力（CommandLine.cpp 行号） | 当前 Web 状态 |
+| --- | --- |
+| QCompleter 命令名补全（:31-33） | ✅ Tab → `api.listCommands()`（后端命令目录）缓存 + `completePrefix` |
+| Tab：唯一候选补空格 / 多候选补最长公共前缀（:166-177） | ✅ `completePrefix` 语义一致；候选提示显示前 8 条（PC 日志全量，Web 为显示空间裁剪） |
+| ↑ 历史回退 / ↓ 前进，越过末尾清空（:154-165） | ✅ `CommandHistory.previous()/next()` 游标语义一致（`next()` 越尾返回空串） |
+| 空输入 Enter/Space 重复上一**成功**命令（:82-101, :145-152） | ✅ 本轮修复后与 `lastCommand_` 语义一致（见 8.2-①） |
+| 绘制期选项关键字优先拦截（:108-116） | ✅ `matchOption`（英文键/中文标签）→ `applyDrawOption`，选项不进历史（本轮修复，见 8.2-②） |
+| 绘制期坐标注入，绝对/相对/极/相对极（:117-125） | ✅ `injectCoordinate` 透传后端核心，`lastInputPoint` 基准点随注入更新 |
+| 整行命令+参数交核心解释器（:128-133） | ✅ `runToken(raw, 'command-line')` |
+| 命令行空输入时 Del 删除当前选中图元（:140-143） | ✅ 本轮补齐（见 8.2-③） |
+| 历史持久化 recentCommands 上限 50（CommandInterpreter.cpp:90-119） | ✅ sessionStorage `sketchcad.recentCommands`，上限 50 |
+
+### 8.2 本轮修复的三处语义差距
+
+**① 空输入重复 = 上一条成功命令（而非最后输入的命令）**
+
+PC 中 ↑↓ 历史与重复状态相互独立：`addHistory`（:90）在 `execute` 前调用、记录全部输入命令；而 `lastCommand_`（`CommandInterpreter.cpp:217-219`）只在 `ok` 时更新。第一轮 Web 实现把两者合并为同一个历史列表（`commandHistory.last`），导致失败命令也能被「空输入重复」——语义漂移。
+
+修复（`web/src/ui.ts` `submitCommandLine`）：新增内存状态 `lastSuccessfulCommand`，仅当 `runToken` 返回 `ok` 时写入；空输入重复改用它。↑↓ 历史保持记录全部命令（与 PC `addHistory` 位置一致）。
+
+**② 选项关键字与坐标输入不进历史**
+
+PC 对选项命中（:111-115）与坐标注入（:117-125）只 log + 发信号，不调用 `addHistory`；只有整行命令（:130）与重复执行（:86）入历史。第一轮 Web 在两条路径都 `commandHistory.add(raw)`。
+
+修复：删除这两处的 `add`；历史现在只含整行命令与成功重复，与 PC 一致。
+
+**③ 命令行空输入时 Del 删除选中图元**
+
+PC `keyPressEvent`（:140-143）：命令行内容为空时 Delete 触发 `model_->deleteSelected()`（QLineEdit 会吃掉 Delete 的 ShortcutOverride，菜单快捷键到不了画布，故在命令行侧兜底）。Web 的全局 Delete 快捷键在输入框聚焦时不生效（避免干扰文本编辑），此前该场景缺失。
+
+修复：`#command-input` keydown 增加分支——`Delete` 且输入为空时走 `deleteSelectedElements()`（M4 既有实现：按选中 id 逐个发 `delete <id>` token，走统一总线）。
+
+### 8.3 测试命令与结果（2026-12-03 实测）
+
+| 命令 | 结果 |
+| --- | --- |
+| `cd web && npm test` | 16 文件 / **134 项全 PASS**（`command_line.test.ts` 9 → 12 项） |
+| `cd web && npm run build` | exit 0，`tsc --noEmit && vite build` 通过（JS 100.69 kB / CSS 5.67 kB） |
+| E2E（`node tests/e2e/dual-client.e2e.mjs`，PATH 含 Qt6 bin） | `failures=0`，含「command-line drawing produces the same core geometry as mouse drawing」 |
+
+新增测试（`web/tests/command_line.test.ts`）：
+
+- **空输入重复仅命中成功命令**：失败命令（mock 抛 `BAD_COMMAND`）之后空输入 Enter 不重复；成功命令之后可重复。
+- **选项/坐标不进历史**：坐标注入 `10,20` + 选项 `U` + 整行命令 `line 1,1 2,2` 之后，`sketchcad.recentCommands` 恰含 `['line 1,1 2,2']`。
+- **空输入 Delete 删除选中**：`selectedIds=[7]` + 空输入 Delete → `executeCommand('delete 7')` 且选区清空。
+- 既有「↑↓ 历史 + 空输入重复」用例补 settle 等待（等 `statusMessage='executed …'` 后再按第二次 Enter，避免与 `lastSuccessfulCommand` 写入竞态）。
+
+### 8.4 更新后的遗留问题
+
+⑦ 的四条遗留继续有效。新增/澄清：
+
+1. **Tab 候选提示截断**：PC 日志输出全部候选，Web 显示前 8 条（状态栏显示空间限制）；补全行为本身（唯一补空格/多候选公共前缀）与 PC 一致。
+2. **绘制期选项集合为静态**：PC 选项来自模型信号 `commandOptionsChanged`（随工具/阶段动态变化）；Web 用静态 `DRAW_OPTIONS`（U/C/ENTER/ESC），受交互状态机工具集限制（见 ⑦-1）。
+3. **`lastSuccessfulCommand` 不跨会话持久化**：PC `lastCommand_` 为进程内存状态（不随 AppSettings 持久化），Web 保持内存变量，语义一致；跨标签页不共享（sessionStorage 按标签页隔离，与 PC 单机单进程模型不同）。

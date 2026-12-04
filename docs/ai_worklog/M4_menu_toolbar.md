@@ -92,3 +92,66 @@ E2E 运行前置：后端依赖 Qt6 动态库，需把 `C:/Qt/6.10.1/mingw_64/bi
 - **无最近使用置顶**：PC 面板 `recent_` 置顶（`CommandCatalog.cpp:227-238`）未在 Web 复刻。
 - **alias 通道缺失**：PC `fuzzyScore` 有 `alias`（基权 80）通道，但 `command_catalog.json` 未提供别名数据，Web 端仅 `name`/`zhName` 两通道；待目录补充别名后同步脚本与 `fuzzyScore` 需一并扩展。
 - **E2E 一致性断言仅覆盖单一零参命令**：已用 `select_all` 验证“菜单与命令行执行结果一致”；其余命令（尤其带参命令）的一致性由构造保证（同一 `bus.runToken`）并在 `menu_ui` 单测中验证分派，未逐条做端到端对比。
+
+## 7. 第二轮补齐（2026-12-03）：全量快捷键、右键上下文菜单、alias/recent 通道
+
+> 范围：落实第 6 节遗留项中的「命令级快捷键」「右键上下文菜单」「最近使用置顶」「alias 通道」四项，并修复 E2E 环境的后端启动问题。
+> 说明：第一轮记录中的 223 命令为当时快照；PC 目录其后新增至 **224** 条，本轮同步产物与测试锁定值均为 224（`[sync] commands=224 features=32 aliases=66`）。
+
+### 7.1 数据源扩展（保持单一数据源原则）
+
+- `web/scripts/sync-catalog.mjs`：新增解析 `src/core/AliasTable.cpp` `defaultAliases()` 的静态映射（`d["alias"] = "command"` 行），把 66 个别名按目标命令聚合进 `commandCatalog.json` 的 `aliases` 字段（43 条命令带别名）。Web 端依旧没有第二份别名清单。
+- `web/src/menu.ts`：
+  - `fuzzyScore` 增加 **alias 通道**（基分 80，低于 name 100 / title 90），与 PC `CommandPaletteModel::fuzzyScore` 三通道评分完全一致；
+  - `filterCommands` 增加 `recent` 参数：空查询时最近使用置顶、其余保持原序（PC `filter` 的置顶语义）；`pushRecent` 复刻 PC 去重置顶 + `maxKeep=10`；
+  - 新增 `parseShortcut` / `shortcutBindings` / `matchesShortcut`：从 catalog `shortcut` 字段**动态生成**快捷键映射表（QKeySequence 形式解析；`绘图>标准件` 这类菜单路径伪快捷键返回 null），修饰键精确匹配（PC `QShortcut` 语义）；
+  - 新增 `contextMenuItems(selectedCount, gridOn)` 纯函数：右键菜单**两上下文**结构与 PC `GraphicsView::showContextMenu` 逐项一致（选中：特性 | 复制 / 删除 | 反选 / 全部不选；空白：全选 / 粘贴 | 缩放范围 / 显示(隐藏)栅格），每项标注 `command`（透传 M2 总线的 token）与 `local`（Web 本地状态动作）。
+
+### 7.2 UI 接线（`web/src/ui.ts`）
+
+- **全局快捷键**：`keydown` 映射表 = `shortcutBindings()`（catalog 单一数据源）+ PC `MainWindow.cpp` 硬编码补充键（每条注明来源行号：Ctrl+Shift+K 全部不选 :2103、Ctrl+Shift+I 反选 :2126、Delete 删除选中（PC DeleteKeyFilter）、Ctrl+S 保存 :1429、Ctrl+0 适配 :2222、F7 栅格 :2226、F10 极轴（catalog polar=F10））。所有命令动作统一经 `runToken` / `runMenuCommand`（M2 总线），`source: 'menu'`。
+  - 交互层已有本地点的命令（ortho=F8 / grid=F9 / polar=F10）保持本地交互语义、不作为 token 发后端，避免双轨状态；
+  - select 态 `Esc` = `select_none`（PC catalog `select_none=Esc`）并同步本地选择集；优先级：收起下拉 → 收起右键菜单 → 收起面板 → 清除选区 → 绘制态取消；
+  - 输入框聚焦时不抢键（命令行输入框保留 Tab 补全 / 历史语义）；
+  - `Delete` 按 PC `DeleteCommand` 契约（每次显式一个 id）逐 id 发 `delete <id>` token；
+  - 选择族命令（`select_all`/`select_none`/`invert`）后端执行成功后同步本地 `machine.state.selectedIds` 与渲染器高亮，使效果在 Web 画布立即可见。
+- **右键上下文菜单**：画布 `contextmenu` 事件，仅 select 态 + 右键单击（未拖拽平移）时弹出 DOM 菜单（`#context-menu`，fixed 定位 + 视口边界钳制 + 点击外部/Esc 收起）；命令类动作受 `canUse(ctx,'execute')` 门控（只读角色禁用，纯查看类操作保持可用）。
+  - **顺带对齐的 PC 语义**：绘制态右键 = 退出绘制工具、回选择状态（`GraphicsView.cpp:3558`）——原 Web 仅清 pending 点、停留在原工具，属既有缺口，本轮一并修复。
+- **命令面板**：空查询显示最近使用置顶（sessionStorage `sketchcad.palette.recent`，与 PC AppSettings 持久化语义一致、容量 10）；行格式 `title [name] {shortcut}`（PC 面板行格式）；执行成功才记 recent 并关面板，失败保持打开可重试（PC `executeCurrent` 语义）；菜单命令项 tooltip 追加 `{shortcut}`。
+- `web/src/styles.css`：`.context-menu` 样式（与命令面板同视觉语言，高 z-index 浮层）。
+
+### 7.3 测试与验证（2026-12-03 实测）
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `node web/scripts/sync-catalog.mjs` | 0 | `[sync] commands=224 features=32 aliases=66` |
+| `cd web && npm test` | 0 | 16 文件 / **131 项测试全 PASS**（含新增 21 项） |
+| `cd web && npm run build` | 0 | `tsc --noEmit && vite build` 通过（JS 100.61 kB / CSS 5.67 kB） |
+| E2E（`node tests/e2e/dual-client.e2e.mjs`） | 0 | **failures=0**（含新增右键菜单一致性用例） |
+
+新增测试：
+
+- `web/tests/shortcuts.test.ts`（14 项）：`parseShortcut` 解析（含 `绘图>标准件` 拒绝）、映射表锁定自 catalog（undo=Ctrl+Z、select_all=Ctrl+A、copyclip=Ctrl+C、regen=F5、help=F1 等）、修饰键精确匹配；DOM 派发 Ctrl+Z → `api.executeCommand('undo')`、Ctrl+A → `select_all`、Ctrl+Shift+K 清选区、Delete 逐 id 发 `delete <id>`、输入框聚焦不抢键、F8 保持本地语义不发后端 token；alias 通道评分（`fuzzyScore('l', line)=160`，低于 name 200）、recent 置顶/去重/截尾。
+- `web/tests/context_menu.test.ts`（7 项）：两上下文条目/分隔线/命令映射与 PC 逐项一致、栅格标签随状态切换；select 态右键空白弹 4 项、点击「全选」经 `runToken` 执行；选中态右键弹 5 项、点击「删除」发 `delete <id>` 并清选区；绘制态右键不弹菜单且回 select 态；只读角色命令类禁用、查看类可用。
+- `web/tests/e2e/dual-client.e2e.mjs`：新增「右键上下文菜单执行 = 命令行执行」一致性用例（`select_all` 两条路径 statusMessage 完全一致，并与既有菜单路径三者同断言）。
+- `web/tests/menu.test.ts`：`entry` 助手补 `aliases` 字段（类型收紧后编译修复）。
+
+**E2E 环境问题定位（本轮修复）**：后端 `sketchcad_backend.exe` 依赖 Qt6 动态库，运行环境 `PATH` 无 `C:/Qt/6.10.1/mingw_64/bin` 时进程静默退出（`/health` 20s 不就绪），导致 E2E 首个检查即失败；把 Qt bin 加入 `PATH` 后 E2E 全绿。运行方式：
+
+```
+PATH="/c/Qt/6.10.1/mingw_64/bin:$PATH" node tests/e2e/dual-client.e2e.mjs
+```
+
+### 7.4 更新后的差异与遗留项
+
+已在本轮解决：命令级快捷键（§6.2）、右键上下文菜单（§6.3）、最近使用置顶（§6.4）、alias 通道（§6.5）。
+
+仍遗留（非本轮范围或需产品决策）：
+
+- **功能命令映射**：`featureCommand` 仅映射 6 个功能到命令 token（Balloon/Fastener*/SectionProps/MassEstimate），其余 26 项点击提示未接入——对应 P1/P2/P9 功能模块落地时接入。
+- **属性面板降级**：PC 右键「特性」打开属性面板，Web 无属性 dock，当前在状态栏展示选中图元信息（`#id:type`）。
+- **栅格双键差异**：PC 同时有 F7（菜单 showGrid）与 F9（grid snap）两个「栅格」概念；Web 单一栅格概念 = 捕捉栅格（F9），右键「显示/隐藏栅格」与 F7 均映射到它。
+- **交互层命令不走后端**：F8/F9/F10 只切本地状态，与 PC「命令作用于模型」存在细微双轨（Web 本地即模型投影，效果等价）；`copyclip`/`pasteclip` 走后端时操作的是后端选择集，与 Web 本地选择集不同步。
+- **绘制态右键语义**：PC 特定工具右键可 finalize 提交当前绘制，Web 统一为「取消 + 回 select 态」（放弃未提交点）。
+- **快捷键冲突自检未复刻**：PC `CommandCatalog.cpp:253` 起有 `ShortcutAudit` 自检；Web 映射表由 catalog 单源生成、无第二份清单，冲突面收敛（当前 catalog 内无同键冲突）。
+- **Ctrl+N / 3D 视平面（Ctrl+1/2/3）未接入**：Web 无「新建文件」与 3D 视平面概念。
