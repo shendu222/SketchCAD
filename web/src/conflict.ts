@@ -13,6 +13,7 @@ export function conflictFromError(
   changeId: string,
   fromRevision: number,
   toRevision: number,
+  entityIds: string[] = [],
 ): ConflictState | null {
   if (error instanceof ApiError && error.code === 4) {
     return {
@@ -20,7 +21,18 @@ export function conflictFromError(
       changeId,
       fromRevision,
       toRevision,
+      entityIds,
     };
   }
   return null;
+}
+
+// M9：从本地几何中提取待确认变更涉及的图元 id。
+// 用于实体级显式提示：两客户端同改一个图元时，冲突面板列出具体 id。
+export function changedEntityIds(geometry: { elements?: Array<{ id?: number | string }> }): string[] {
+  const ids: string[] = [];
+  for (const element of geometry.elements ?? []) {
+    if (element.id !== undefined) ids.push(String(element.id));
+  }
+  return ids;
 }

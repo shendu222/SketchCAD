@@ -4,6 +4,7 @@ import { createCommandBus } from '../src/commands';
 import { AppStore, type GeometryData, type PendingChange } from '../src/state';
 import { mountApp } from '../src/ui';
 import type { WebGLRenderer } from '../src/webgl';
+import { createStubRenderer } from './fakeGL';
 
 const geometry: GeometryData = {
   schemaVersion: 1,
@@ -19,22 +20,7 @@ function fakeApi(
 }
 
 function makeRenderer(): WebGLRenderer {
-  return {
-    init: () => true,
-    setGeometry: () => undefined,
-    setLayers: (_layers: PendingChange[]) => undefined,
-    setPreview: () => undefined,
-    setPresence: () => undefined,
-    highlightLayer: () => undefined,
-    select: () => undefined,
-    pick: () => null,
-    pan: () => undefined,
-    zoom: () => undefined,
-    snapshot: () => ({
-      offsetX: 0, offsetY: 0, scale: 1, aspect: 1, selectedIndex: null,
-      highlightedLayerId: null, drawCallCount: 0, elementCount: 0,
-    }),
-  } as unknown as WebGLRenderer;
+  return createStubRenderer();
 }
 
 function pointerEvent(type: string, offsetX: number, offsetY: number): Event {

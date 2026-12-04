@@ -62,11 +62,22 @@ async function drawLineWithMouse(page, from, to) {
   const a = screen(from);
   const b = screen(to);
   await page.mouse.click(a.x, a.y);
-  const previewState = await page.evaluate(() => ({
-    activeTool: window.__sketchcadDebug.machine.state.activeTool,
-    pending: window.__sketchcadDebug.machine.state.pendingPts.length,
-    preview: window.__sketchcadDebug.machine.state.previewElements.length,
-  }));
+  // 移到终点后再取预览：此时橡皮筋应与即将提交的直线完全同形。
+  await page.mouse.move(b.x, b.y);
+  const previewState = await page.evaluate(() => {
+    const debug = window.__sketchcadDebug;
+    const preview = debug.machine.state.previewElements[0];
+    return {
+      activeTool: debug.machine.state.activeTool,
+      pending: debug.machine.state.pendingPts.length,
+      preview: debug.machine.state.previewElements.length,
+      vertices: preview?.render
+        ? debug.geometryVertices({
+          schemaVersion: 2, engine: 'e2e', deterministic: true, elements: [preview],
+        })
+        : [],
+    };
+  });
   check(previewState.preview > 0,
     `rubber-band preview is produced before commit (${JSON.stringify(previewState)})`);
   await page.mouse.click(b.x, b.y);
@@ -81,7 +92,27 @@ async function drawLineWithMouse(page, from, to) {
     { from, to },
     { timeout: 15000 },
   );
-  check(true, `mouse drawing committed line ${from.x},${from.y} ${to.x},${to.y}`);
+  const committedVertices = await page.evaluate(({ from, to }) => {
+    const debug = window.__sketchcadDebug;
+    const element = debug.store.state.lastCommandGeometry?.elements.find((item) =>
+      item.type === 'line' &&
+      Math.abs(item.points?.[0]?.x - from.x) < 0.05 &&
+      Math.abs(item.points?.[0]?.y - from.y) < 0.05 &&
+      Math.abs(item.points?.[1]?.x - to.x) < 0.05 &&
+      Math.abs(item.points?.[1]?.y - to.y) < 0.05);
+    return element
+      ? debug.geometryVertices({
+        schemaVersion: 2, engine: 'e2e', deterministic: true, elements: [element],
+      })
+      : [];
+  }, { from, to });
+  const maxDiff = (x, y) => x.length === y.length
+    ? Math.max(0, ...x.map((value, index) => Math.abs(value - y[index]))) : Infinity;
+  const expected = [from.x, from.y, to.x, to.y];
+  check(maxDiff(previewState.vertices, committedVertices) < 0.01,
+    `rubber-band preview shares WebGL vertices with the committed element (${JSON.stringify(previewState.vertices)})`);
+  check(maxDiff(committedVertices, expected) < 0.01,
+    `WebGL vertices match the PC command line ${from.x},${from.y} ${to.x},${to.y} (${JSON.stringify(committedVertices)})`);
 }
 
 async function submitAndConfirm(page, mainPage, clientId, newRevision) {
@@ -214,6 +245,65 @@ try {
   check(drawnLines.length >= 3,
     `three clients drew different lines without overwriting each other (lines=${drawnLines.length})`);
 
+  // ---- M7：三个客户端必须看到同一份正式版本画面 ----
+  // 正式版本的画面由服务端 geometryJson 决定（确认变更时 geometryJson = payloadJson），
+  // 因此三个客户端的正式版本 revision、图元清单与服务端下发的 render 语义参数必须逐字一致。
+  for (const page of [pageA, pageB, pageC]) {
+    await page.click('#join-session-button');
+    // 显式等到三端都看到最终正式版本；仅等状态文本 "synced" 可能在 revision 尚未刷新时返回。
+    await page.waitForFunction(
+      () => window.__sketchcadDebug.store.state.revision >= 11,
+      null,
+      { timeout: 15000 },
+    );
+  }
+  const officialViews = await Promise.all([pageA, pageB, pageC].map((page) => page.evaluate(() => {
+    const state = window.__sketchcadDebug.store.state;
+    return {
+      revision: state.revision,
+      elements: state.geometry.elements.map((element) => ({
+        id: element.id ?? null,
+        type: element.type,
+        layerId: element.layerId ?? null,
+        kind: element.render?.kind ?? null,
+        points: element.points ?? null,
+        radius: element.radius ?? null,
+      })),
+    };
+  })));
+  check(officialViews[0].revision === officialViews[1].revision
+    && officialViews[1].revision === officialViews[2].revision,
+    `three clients are on the same official revision (${officialViews.map((v) => v.revision).join('/')})`);
+  check(JSON.stringify(officialViews[0].elements) === JSON.stringify(officialViews[1].elements)
+    && JSON.stringify(officialViews[1].elements) === JSON.stringify(officialViews[2].elements),
+    'three clients render the identical official-version element list');
+  const officialKinds = officialViews[0].elements.map((element) => element.kind);
+  check(officialKinds.length > 0 && officialKinds.every((kind) => typeof kind === 'string'),
+    `official version elements carry server-side render params (${JSON.stringify(officialKinds)})`);
+
+  // 待确认图层：渲染的是 payloadJson 里的真实几何（不再是占位斜杠），
+  // 并且按 authorClientId 分配稳定配色、按图层独立高亮。
+  const pendingView = await pageB.evaluate(() => {
+    const state = window.__sketchcadDebug.store.state;
+    const change = state.pendingChanges[0];
+    const renderer = window.__sketchcadDebug.renderer;
+    return {
+      pendingCount: state.pendingChanges.length,
+      layerId: change?.layerId ?? null,
+      authorClientId: change?.authorClientId ?? null,
+      payloadKinds: change ? JSON.parse(change.payloadJson).elements
+        .map((element) => element.render?.kind ?? null) : [],
+      layerCount: renderer.snapshot().layerCount,
+      highlightedLayerId: renderer.snapshot().highlightedLayerId,
+    };
+  });
+  check(pendingView.pendingCount > 0
+    && pendingView.payloadKinds.length > 0
+    && pendingView.payloadKinds.every((kind) => typeof kind === 'string'),
+    `pending layer payload carries server-side render params (${JSON.stringify(pendingView.payloadKinds)})`);
+  check(pendingView.layerCount === pendingView.pendingCount,
+    `renderer tracks one layer per pending change (${pendingView.layerCount}/${pendingView.pendingCount})`);
+
   // M5：命令行整行绘制与鼠标绘制走同一核心解释器，结果坐标必须一致。
   await pageA.click('#join-session-button');
   await waitForStatus(pageA, 'synced');
@@ -252,6 +342,23 @@ try {
   });
   check(statusMenu === statusPalette,
         `menu and command-line execution of "select_all" produce identical result ("${statusMenu}")`);
+
+  // M4：右键上下文菜单执行与命令行执行结果一致（同一命令 token，两条路径结果应完全相同）。
+  const statusCtxMenu = await runCommandVia(pageA, 'select_all', async () => {
+    // 右键上下文菜单只在 select 态弹出（PC showContextMenu 语义）；
+    // 绘制完成后 Web 保持当前工具（AutoCAD 连续绘制语义），需先切回选择。
+    await pageA.selectOption('#canvas-tool', 'select');
+    await pageA.locator('#canvas').click({ button: 'right' });
+    await pageA.locator('#context-menu button', { hasText: '全选' }).click();
+  });
+  const statusCmdLine = await runCommandVia(pageA, 'select_all', async () => {
+    await pageA.fill('#command-input', 'select_all');
+    await pageA.press('#command-input', 'Enter');
+  });
+  check(statusCtxMenu === statusCmdLine,
+        `context-menu and command-line execution of "select_all" produce identical result ("${statusCtxMenu}")`);
+  check(statusMenu === statusCtxMenu,
+        `menu / context-menu / command-line all execute "select_all" identically ("${statusMenu}")`);
 
   // ---- M13：reject / transfer / save / export / 历史 / 审计 面板 E2E ----
   await pageA.click('#load-history-button');
@@ -324,6 +431,84 @@ try {
   await pageA.click('#export-button');
   await waitForStatus(pageA, 'exported revision');
   check(true, 'export formal version produces status message');
+
+  // ---- M10：SSE 实时推送 + presence + 重连追平 ----
+  await pageB.click('#join-session-button');
+  await waitForStatus(pageB, 'sync=live', 15000);
+  check(true, 'client B SSE channel is live');
+
+  // A 提交 → B 在 2s 内看到 pending 图层（SSE pending 事件），不依赖 1200ms 轮询。
+  await pageB.evaluate(() => window.__sketchcadDebug.store.patch({ lastEventType: '' }));
+  // A 先追平服务端 revision（save 已把正式版本推到 13），否则 expectedRevision 过期会 Conflict。
+  await pageA.click('#join-session-button');
+  await waitForStatus(pageA, 'synced');
+  const submitResult = await pageA.evaluate(async () => {
+    const d = window.__sketchcadDebug;
+    const rev = d.store.state.revision;
+    const change = {
+      changeId: `change-m10-${Date.now()}`,
+      idempotencyKey: `idem-m10-${Date.now()}`,
+      expectedRevision: rev,
+      contentHash: `hash-m10-${rev}`,
+      clientId: d.store.state.clientId,
+      authorUserId: d.store.state.userId,
+      authorClientId: d.store.state.clientId,
+      layerId: `layer-m10-${d.store.state.clientId}`,
+      payloadJson: JSON.stringify(d.store.state.geometry),
+      status: 'pending',
+    };
+    try { return { ok: true, result: await d.api.submitChange(d.store.state.sessionId, change), rev }; }
+    catch (e) { return { ok: false, error: String(e), rev }; }
+  });
+  check(submitResult.ok, 'M10 test change submitted to server for SSE broadcast');
+  const sseStart = Date.now();
+  // SSE 事件先落到 lastEventType（不受 refresh 的 statusMessage 覆盖影响），
+  // refresh() 再异步补齐图层；断言事件 <2s、图层 <5s。
+  await pageB.waitForFunction(
+    () => window.__sketchcadDebug.store.state.lastEventType === 'pending',
+    null,
+    { timeout: 2000 },
+  );
+  check(Date.now() - sseStart < 2000,
+    `pending event received on B within 2s via SSE (${Date.now() - sseStart}ms)`);
+  await pageB.waitForFunction(
+    () => window.__sketchcadDebug.store.state.pendingChanges.length > 0,
+    null,
+    { timeout: 5000 },
+  );
+  check(true, 'pending layer visible on B after SSE-driven refresh');
+
+  // B 绘制临时线 → A 通过 presence 事件看到远端 draft。
+  await pageB.selectOption('#canvas-tool', 'line');
+  await pageB.locator('#canvas').scrollIntoViewIfNeeded();
+  const boxB = await pageB.locator('#canvas').boundingBox();
+  const aspectB = boxB.height / boxB.width;
+  await pageB.mouse.click(boxB.x + ((1 * 0.12 * aspectB + 1) / 2) * boxB.width,
+                          boxB.y + ((1 - 1 * 0.12) / 2) * boxB.height);
+  await pageB.mouse.move(boxB.x + ((5 * 0.12 * aspectB + 1) / 2) * boxB.width,
+                         boxB.y + ((1 - 5 * 0.12) / 2) * boxB.height);
+  await pageB.waitForTimeout(150);
+  await pageB.mouse.move(boxB.x + ((6 * 0.12 * aspectB + 1) / 2) * boxB.width,
+                         boxB.y + ((1 - 6 * 0.12) / 2) * boxB.height);
+  await pageA.waitForFunction(
+    () => window.__sketchcadDebug.store.state.presence.drafts.some(
+      (draft) => draft.clientId === 'client-web-b' && draft.elements.length > 0),
+    null,
+    { timeout: 3000 },
+  );
+  check(true, 'A sees B\'s in-progress draft through presence SSE');
+  await pageB.keyboard.press('Escape');
+
+  // 断线重连：关闭 B 的 SSE 后重新订阅，按服务端 revision 追平，不丢不重。
+  const revBeforeReconnect = await pageB.evaluate(
+    () => window.__sketchcadDebug.store.state.revision);
+  // 再次 join 会走 connectEvents()：内部先 unsubscribe 旧 EventSource 再重建。
+  await pageB.click('#join-session-button');
+  await waitForStatus(pageB, 'sync=live', 15000);
+  const revAfterReconnect = await pageB.evaluate(
+    () => window.__sketchcadDebug.store.state.revision);
+  check(revAfterReconnect >= revBeforeReconnect,
+    `reconnect rebased revision without loss (${revBeforeReconnect} -> ${revAfterReconnect})`);
 } catch (error) {
   console.error('[FAIL] e2e exception:', error);
   failures.push('e2e exception');

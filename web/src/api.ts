@@ -23,6 +23,29 @@ export interface LoginResult {
   role: string;
 }
 
+// M11：导出格式枚举，数值与 src/collab/CollabTypes.h::ExportFormat 及
+// PC src/core/CadFormats.h::CadFormat 的 Json/Dxf/Dwg/Step 语义一致；
+// Pdf=4 为协同导出专用（PC 打印导出语义）。
+export enum ExportFormat {
+  Json = 0,
+  Dxf = 1,
+  Dwg = 2,
+  Step = 3,
+  Pdf = 4,
+}
+
+// M10：SSE 事件类型（与 backend/src/CollabEventBus.h 常量对齐）
+export const SSE_EVENTS = [
+  'ready', 'pending', 'confirm', 'reject', 'transfer', 'version', 'export', 'presence',
+] as const;
+export type SseEventType = (typeof SSE_EVENTS)[number];
+
+export interface SseHandlers {
+  onEvent?: (type: SseEventType, payload: unknown) => void;
+  onOpen?: (reconnected: boolean) => void;
+  onError?: () => void;
+}
+
 export class ApiClient {
   constructor(
     readonly baseUrl: string = API_BASE_URL,
@@ -183,12 +206,20 @@ export class ApiClient {
     });
   }
 
-  exportVersion(sessionId: string, drawingId: string, revision: number, destination: string): Promise<unknown> {
+  // M11：导出格式与 src/collab/CollabTypes.h::ExportFormat / PC cadfmt::CadFormat 语义对齐。
+  // 数值契约：0=Json, 1=Dxf, 2=Dwg, 3=Step, 4=Pdf。
+  exportVersion(
+    sessionId: string,
+    drawingId: string,
+    revision: number,
+    destination: string,
+    format: ExportFormat = ExportFormat.Json,
+  ): Promise<unknown> {
     return this.request('POST', '/v1/export', {
       sessionId,
       drawingId,
       revision,
-      format: 0,
+      format,
       destination,
     });
   }
@@ -207,5 +238,31 @@ export class ApiClient {
       clientId,
       elements,
     });
+  }
+
+  // M10：订阅 SSE 事件流。EventSource 原生自动重连；返回取消订阅函数。
+  // token 走 query 参数（EventSource 不支持自定义 Authorization 头）；
+  // 既有 HTTP API 的 Bearer 契约不变。
+  subscribeEvents(sessionId: string, handlers: SseHandlers): () => void {
+    const url = `${this.baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/events`
+      + `?token=${encodeURIComponent(this.token)}`;
+    const source = new EventSource(url);
+    let openedOnce = false;
+    for (const type of SSE_EVENTS) {
+      source.addEventListener(type, (event) => {
+        try {
+          const payload = JSON.parse((event as MessageEvent<string>).data);
+          handlers.onEvent?.(type, payload);
+        } catch {
+          // 畸形帧忽略；正式数据仍由 HTTP API 权威提供。
+        }
+      });
+    }
+    source.onopen = () => {
+      handlers.onOpen?.(openedOnce);
+      openedOnce = true;
+    };
+    source.onerror = () => handlers.onError?.();
+    return () => source.close();
   }
 }

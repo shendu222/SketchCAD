@@ -44,10 +44,13 @@ describe('ApiClient', () => {
     const api = new ApiClient('http://test', 'token');
     await api.listPendingChanges('session-1');
     await api.confirmChange('session-1', 'change-1', 'client-web-a');
-    await api.exportVersion('session-1', 'drawing-1', 8, 'export.json');
+    await api.exportVersion('session-1', 'drawing-1', 8, 'export.dxf', 1);
     expect(calls[0].url).toBe('http://test/v1/sessions/session-1/changes');
     expect(calls[1].url).toBe('http://test/v1/sessions/session-1/changes/change-1/confirm');
     expect(calls[2].url).toBe('http://test/v1/export');
+    expect(JSON.parse(String(calls[2].init.body))).toMatchObject({
+      revision: 8, format: 1, destination: 'export.dxf',
+    });
   });
 
   it('throws ApiError for backend error payloads', async () => {

@@ -180,6 +180,48 @@ body {
   background: #1f3a5f;
 }
 
+/* ---------- 画布右键上下文菜单（结构与 PC GraphicsView::showContextMenu 一致） ---------- */
+.context-menu {
+  position: fixed;
+  min-width: 128px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: #101c2c;
+  border: 1px solid #2c4767;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  padding: 4px;
+  z-index: 40;
+}
+
+.context-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #e8eef7;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.context-menu button:hover:not(:disabled) {
+  background: #1f3a5f;
+}
+
+.context-menu button:disabled {
+  color: #5b6b80;
+  cursor: not-allowed;
+}
+
+.context-menu hr {
+  border: 0;
+  border-top: 1px solid #2c4767;
+  margin: 4px 6px;
+}
+
 /* ---------- 主布局：侧栏 + 画布 ---------- */
 .layout {
   flex: 1 1 0;

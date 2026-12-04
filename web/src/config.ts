@@ -19,3 +19,6 @@ export const API_BASE_URL = resolveApiBaseUrl();
 
 export const DEFAULT_DRAWING_ID = 'drawing-1';
 export const POLL_INTERVAL_MS = 1200;
+// M10：SSE 推送优先，轮询保留为降级路径。
+export const SSE_RECONNECT_BASE_MS = 500;
+export const SSE_RECONNECT_MAX_MS = 8000;

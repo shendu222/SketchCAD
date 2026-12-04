@@ -1,7 +1,7 @@
 import './styles.css';
 import { ApiClient } from './api';
 import { AppStore } from './state';
-import { WebGLRenderer } from './webgl';
+import { WebGLRenderer, geometryVertices } from './webgl';
 import { mountApp } from './ui';
 
 const root = document.getElementById('app');
@@ -18,4 +18,6 @@ const app = mountApp(root, api, store, (canvas) => new WebGLRenderer(canvas));
   store,
   api,
   ...app,
+  // 只读顶点计算入口：E2E 用它断言 WebGL 顶点与 PC 同命令一致。
+  geometryVertices,
 };

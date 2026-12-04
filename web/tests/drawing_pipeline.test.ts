@@ -1,48 +1,17 @@
 ﻿import { describe, expect, it, vi } from 'vitest';
 import { ApiClient } from '../src/api';
 import { WebGLRenderer } from '../src/webgl';
-
-interface FakeGL { calls: Array<[string, ...unknown[]]>; gl: WebGLRenderingContext; }
-
-function createFakeGL(): FakeGL {
-  const calls: Array<[string, ...unknown[]]> = [];
-  const gl = {
-    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
-    ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7, COLOR_BUFFER_BIT: 8, LINES: 9,
-    createShader: () => ({}), shaderSource: () => calls.push(['shaderSource']),
-    compileShader: () => calls.push(['compileShader']), getShaderParameter: () => true,
-    createProgram: () => ({}), attachShader: () => calls.push(['attachShader']),
-    linkProgram: () => calls.push(['linkProgram']), getProgramParameter: () => true,
-    createBuffer: () => ({}), getAttribLocation: () => 0,
-    getUniformLocation: (_p: unknown, name: string) => name,
-    viewport: () => calls.push(['viewport']), clearColor: () => calls.push(['clearColor']),
-    clear: () => calls.push(['clear']), useProgram: () => calls.push(['useProgram']),
-    bindBuffer: () => calls.push(['bindBuffer']),
-    bufferData: (_t: unknown, d: Float32Array) => calls.push(['bufferData', Array.from(d)]),
-    enableVertexAttribArray: () => calls.push(['enableVertexAttribArray']),
-    vertexAttribPointer: () => calls.push(['vertexAttribPointer']),
-    uniform2f: () => calls.push(['uniform2f']), uniform1f: () => calls.push(['uniform1f']),
-    uniform4f: () => calls.push(['uniform4f']),
-    drawArrays: (_m: number, _f: number, c: number) => calls.push(['drawArrays', c]),
-  };
-  return { calls, gl: gl as unknown as WebGLRenderingContext };
-}
-
-function createCanvas(gl: WebGLRenderingContext): HTMLCanvasElement {
-  return {
-    width: 800, height: 480, clientWidth: 800, clientHeight: 480,
-    getContext: () => gl, addEventListener: () => undefined,
-    setPointerCapture: () => undefined,
-  } as unknown as HTMLCanvasElement;
-}
+import { createCanvas, createFakeGL } from './fakeGL';
 
 describe('Web drawing pipeline: API geometry -> WebGL real coordinates', () => {
   it('renders line command geometry with exact backend coordinates', async () => {
+    // 服务端负载：几何语义由 core 解析为 render 参数（前端只做参数 → 顶点）。
     const backendGeometry = {
       schemaVersion: 1, engine: 'core-element-adapter', deterministic: true,
       elements: [{
         type: 'line', layerId: 'layer-line', specification: 'line 0,0 10,0',
         points: [{ x: 0, y: 0 }, { x: 10, y: 0 }],
+        render: { kind: 'line', valid: true, a: { x: 0, y: 0 }, b: { x: 10, y: 0 } },
       }],
     };
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -68,11 +37,14 @@ describe('Web drawing pipeline: API geometry -> WebGL real coordinates', () => {
     renderer.init();
     renderer.setGeometry({
       schemaVersion: 1, engine: 'core-element-adapter', deterministic: true,
-      elements: [{ type: 'circle', radius: 3, x1: 2, y1: 2, x2: 8, y2: 8 }],
+      elements: [{
+        type: 'circle', radius: 3, x1: 2, y1: 2, x2: 8, y2: 8,
+        render: { kind: 'circle', valid: true, center: { x: 5, y: 5 }, radius: 3 },
+      }],
     });
     const bufferData = fake.calls.find((c) => c[0] === 'bufferData');
     const vertices = bufferData?.[1] as number[];
-    expect(vertices.length).toBe(48 * 4);
+    expect(vertices.length).toBe(128 * 4);
     expect(Math.max(...vertices) - Math.min(...vertices)).toBeCloseTo(6, 5);
   });
 
@@ -82,7 +54,14 @@ describe('Web drawing pipeline: API geometry -> WebGL real coordinates', () => {
     renderer.init();
     renderer.setGeometry({
       schemaVersion: 1, engine: 'core-element-adapter', deterministic: true,
-      elements: [{ type: 'rect', points: [{ x: 0, y: 0 }, { x: 10, y: 6 }] }],
+      elements: [{
+        type: 'rect',
+        points: [{ x: 0, y: 0 }, { x: 10, y: 6 }],
+        render: {
+          kind: 'rectangle', valid: true, closed: true,
+          points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 6 }, { x: 0, y: 6 }],
+        },
+      }],
     });
     const bufferData = fake.calls.find((c) => c[0] === 'bufferData');
     const vertices = bufferData?.[1] as number[];
@@ -93,5 +72,16 @@ describe('Web drawing pipeline: API geometry -> WebGL real coordinates', () => {
       10, 6, 0, 6,
       0, 6, 0, 0,
     ]);
+  });
+
+  it('does not derive geometry on the frontend when the server render payload is absent', () => {
+    const fake = createFakeGL();
+    const renderer = new WebGLRenderer(createCanvas(fake.gl), fake.gl);
+    renderer.init();
+    renderer.setGeometry({
+      schemaVersion: 1, engine: 'core-element-adapter', deterministic: true,
+      elements: [{ type: 'circle', radius: 3, x1: 2, y1: 2, x2: 8, y2: 8 }],
+    });
+    expect(fake.calls.some((c) => c[0] === 'bufferData')).toBe(false);
   });
 });

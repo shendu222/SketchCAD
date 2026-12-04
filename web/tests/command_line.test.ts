@@ -4,29 +4,14 @@ import { CommandHistory, completePrefix, DRAW_OPTIONS, matchOption } from '../sr
 import { AppStore, type GeometryData } from '../src/state';
 import { mountApp } from '../src/ui';
 import type { WebGLRenderer } from '../src/webgl';
+import { createStubRenderer } from './fakeGL';
 
 const geometry: GeometryData = {
   schemaVersion: 1, engine: 'test', deterministic: true, elements: [],
 };
 
 function makeRenderer(): WebGLRenderer {
-  return {
-    init: () => true,
-    setGeometry: () => undefined,
-    setLayers: () => undefined,
-    setPreview: () => undefined,
-    setPresence: () => undefined,
-    highlightLayer: () => undefined,
-    select: () => undefined,
-    pick: () => null,
-    pan: () => undefined,
-    zoom: () => undefined,
-    resize: () => undefined,
-    snapshot: () => ({
-      offsetX: 0, offsetY: 0, scale: 1, aspect: 1, selectedIndex: null,
-      highlightedLayerId: null, drawCallCount: 0, elementCount: 0,
-    }),
-  } as unknown as WebGLRenderer;
+  return createStubRenderer();
 }
 
 function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
@@ -104,10 +89,11 @@ describe('Web command line keyboard interaction', () => {
   });
 
   it('ArrowUp/ArrowDown walk history and empty Enter repeats last command', async () => {
-    const { api, input } = mount();
+    const { api, store, input } = mount();
     input.value = 'line 1,1 2,2';
     key(input, 'Enter');
-    await vi.waitFor(() => expect(api.executeCommand).toHaveBeenCalledWith('line 1,1 2,2', false));
+    // 等 runToken 完全 settle（statusMessage 更新后再按，保证 lastSuccessfulCommand 已写入）。
+    await vi.waitFor(() => expect(store.state.statusMessage).toBe('executed line 1,1 2,2'));
 
     input.value = '';
     key(input, 'Enter');
@@ -194,5 +180,63 @@ describe('Web command line keyboard interaction', () => {
       await vi.waitFor(() => expect(app.machine.state.pendingPts).toHaveLength(0));
       expect(input.value).toBe('');
     }
+  });
+
+  it('empty input repeats only the last SUCCESSFUL command (PC lastCommand_ semantics)', async () => {
+    sessionStorage.clear();
+    const { store, api, input } = mount();
+    let fail = true;
+    api.executeCommand = vi.fn(async () => {
+      if (fail) throw new ApiError('unknown command', 500, 'BAD_COMMAND');
+      return { geometry };
+    });
+    input.value = 'bogus';
+    key(input, 'Enter');
+    await vi.waitFor(() => expect(api.executeCommand).toHaveBeenCalledTimes(1));
+    // 等失败路径 settle（runToken 返回后 submitCommandLine 才收尾）。
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // 空输入 Enter：失败的命令不被重复（PC lastCommand_ 仅在成功时更新）。
+    input.value = '';
+    key(input, 'Enter');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((api.executeCommand as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+
+    // 成功命令之后即可被重复。
+    fail = false;
+    input.value = 'line 0,0 1,1';
+    key(input, 'Enter');
+    await vi.waitFor(() => expect(store.state.statusMessage).toBe('executed line 0,0 1,1'));
+    input.value = '';
+    key(input, 'Enter');
+    await vi.waitFor(() => expect(api.executeCommand).toHaveBeenCalledTimes(3));
+    expect((api.executeCommand as ReturnType<typeof vi.fn>).mock.calls[2][0]).toBe('line 0,0 1,1');
+  });
+
+  it('option and coordinate inputs do not enter history (PC records whole-line commands only)', async () => {
+    sessionStorage.clear();
+    const { api, app, input } = mount();
+    app.machine.onActivate('line');
+    // 坐标注入已产生 1 个 pending 点，U 将其放弃（无需再手动 push）。
+    input.value = '10,20';
+    key(input, 'Enter');
+    await vi.waitFor(() => expect(app.machine.state.pendingPts).toHaveLength(1));
+    input.value = 'U';
+    key(input, 'Enter');
+    await vi.waitFor(() => expect(app.machine.state.pendingPts).toHaveLength(0));
+    input.value = 'line 1,1 2,2';
+    key(input, 'Enter');
+    await vi.waitFor(() => expect(api.executeCommand).toHaveBeenCalledWith('line 1,1 2,2', false));
+    const stored = JSON.parse(sessionStorage.getItem('sketchcad.recentCommands') ?? '[]') as string[];
+    expect(stored).toEqual(['line 1,1 2,2']);
+  });
+
+  it('Delete with empty input deletes selected elements (PC keyPressEvent:140)', async () => {
+    const { api, app, input } = mount();
+    app.machine.state.selectedIds = [7];
+    input.value = '';
+    key(input, 'Delete');
+    await vi.waitFor(() => expect(app.machine.state.selectedIds).toEqual([]));
+    expect(api.executeCommand).toHaveBeenCalledWith('delete 7', false);
   });
 });

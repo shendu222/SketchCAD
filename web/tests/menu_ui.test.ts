@@ -4,29 +4,23 @@ import { AppStore } from '../src/state';
 import { mountApp } from '../src/ui';
 import type { PendingChange } from '../src/state';
 import type { WebGLRenderer } from '../src/webgl';
+import { createStubRenderer } from './fakeGL';
 
-const stubRenderer = {
-  init: () => true,
-  setGeometry: () => undefined,
-  setLayers: (_layers: PendingChange[]) => undefined,
-  setPreview: () => undefined,
-  setPresence: () => undefined,
-  highlightLayer: () => undefined,
-} as unknown as WebGLRenderer;
+const stubRenderer: WebGLRenderer = createStubRenderer();
 
 describe('M4 menubar single source + command bus dispatch', () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="root"></div>';
   });
 
-  it('renders feature (32) and command (223) menu items from synced PC catalogs', () => {
+  it('renders feature (32) and command (224) menu items from synced PC catalogs', () => {
     const root = document.getElementById('root')!;
     const store = new AppStore();
     store.patch({ role: 'editor' });
     mountApp(root, new ApiClient('http://localhost:18080'), store, () => stubRenderer);
 
     expect(document.querySelectorAll('[data-feature]')).toHaveLength(32);
-    expect(document.querySelectorAll('.command-item')).toHaveLength(223);
+    expect(document.querySelectorAll('.command-item')).toHaveLength(224);
   });
 
   it('disables feature menu item without required selection and shows reason', () => {

@@ -1,16 +1,31 @@
 import type { ApiClient } from './api';
 import { CommandHistory, completePrefix, DRAW_OPTIONS, formatOptionPrompt, matchOption } from './commandLine';
 import { asGeometry, createCommandBus, type CommandSource } from './commands';
-import { conflictFromError, isConflictError } from './conflict';
-import { InteractionMachine, type InteractionContext, type Point } from './interaction';
+import { changedEntityIds, conflictFromError, isConflictError } from './conflict';
+import { buildDocumentModel, defaultDocumentAux, makePendingLayerMeta, validateDocument } from './document';
+import { DocumentUndoStack, type DocumentSnapshot } from './undoStack';
+import {
+  gripHandles,
+  InteractionMachine,
+  SNAP_LABELS,
+  type GripHandle,
+  type InteractionContext,
+  type InteractionResult,
+  type Point,
+} from './interaction';
 import {
   commandEntries,
   commandsByCategory,
+  contextMenuItems,
   evaluateFeature,
   featureCommand,
   featureEntries,
   featuresByGroup,
   filterCommands,
+  matchesShortcut,
+  pushRecent,
+  shortcutBindings,
+  type ContextMenuItem,
   type MenuModel,
 } from './menu';
 import { translate } from './i18n';
@@ -59,9 +74,11 @@ export function mountApp(
     </header>
     <nav id="menubar" class="menubar"></nav>
     <div id="command-palette" class="palette" hidden>
-      <input id="palette-input" placeholder="输入命令名 / 中文名过滤（↑↓ 选择，Enter 执行，Esc 关闭）" />
+      <input id="palette-input" placeholder="输入命令名 / 中文名 / 别名过滤（↑↓ 选择，Enter 执行，Esc 关闭）" />
       <ul id="palette-list"></ul>
     </div>
+    <!-- 画布右键上下文菜单：结构与 PC GraphicsView::showContextMenu 两上下文一致 -->
+    <div id="context-menu" class="context-menu" hidden></div>
     <main class="layout">
       <aside class="sidebar">
         <section class="panel">
@@ -98,13 +115,24 @@ export function mountApp(
             <button id="stdpart-button" data-i18n="generate">生成标准件</button>
           </div>
           <div class="row">
+            <button id="undo-button" data-i18n="undo">撤销</button>
+            <button id="redo-button" data-i18n="redo">重做</button>
             <button id="submit-change-button" data-i18n="submitPending">提交待确认变更</button>
             <button id="save-button" data-i18n="save">保存正式版本</button>
+            <select id="export-format" title="导出格式">
+              <option value="0">JSON</option>
+              <option value="1">DXF</option>
+              <option value="2">DWG</option>
+              <option value="3">STEP</option>
+              <option value="4">PDF</option>
+            </select>
             <button id="export-button" data-i18n="export">导出正式版本</button>
           </div>
           <div id="conflict-panel" hidden>
             <p id="conflict-message" class="status"></p>
+            <p id="conflict-entities" class="status"></p>
             <button id="reload-conflict-button">重新加载版本并重试</button>
+            <button id="discard-conflict-button">放弃本次变更</button>
           </div>
         </section>
 
@@ -149,6 +177,10 @@ export function mountApp(
               <option value="circle">圆</option>
               <option value="arc">圆弧</option>
               <option value="rect">矩形</option>
+              <option value="ellipse">椭圆</option>
+              <option value="spline">样条</option>
+              <option value="hatch">填充</option>
+              <option value="dim">标注</option>
             </select>
           </label>
           <button id="ortho-button">正交 F8</button>
@@ -279,6 +311,10 @@ export function mountApp(
     circle: 'circle',
     arc: 'arc',
     rect: 'rect',
+    ellipse: 'ellipse',
+    spline: 'spline',
+    hatch: 'hatch',
+    dim: 'dim',
   };
 
   const activateTool = (tool: string): void => {
@@ -371,7 +407,10 @@ export function mountApp(
         button.textContent = item.zhName || item.name;
         button.dataset.command = item.name;
         button.disabled = !canExecute;
-        button.title = item.summary || item.name;
+        // 有快捷键的命令项在 tooltip 尾部展示（与 PC 面板行格式 "{shortcut}" 一致）。
+        button.title = item.shortcut
+          ? `${item.summary || item.name}  {${item.shortcut}}`
+          : item.summary || item.name;
         button.addEventListener('click', () => runMenuItem(() => {
           const tool = TOOL_COMMANDS[item.name];
           if (tool) {
@@ -406,18 +445,49 @@ export function mountApp(
   };
 
   let paletteSelected = 0;
+  // 最近使用：sessionStorage 持久化（PC 用 AppSettings，Web 用 sessionStorage，
+  // 容量/去重/置顶语义与 CommandPaletteModel::pushRecent 一致）。
+  const PALETTE_RECENT_KEY = 'sketchcad.palette.recent';
+  const loadPaletteRecent = (): string[] => {
+    try {
+      const raw = typeof sessionStorage === 'undefined' ? '' : (sessionStorage.getItem(PALETTE_RECENT_KEY) ?? '');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  };
+  const savePaletteRecent = (recent: string[]): void => {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(PALETTE_RECENT_KEY, JSON.stringify(recent));
+  };
   const executePaletteCommand = (name: string): void => {
-    element<HTMLDivElement>('command-palette').hidden = true;
-    void runToken(name, 'command-line');
+    void (async () => {
+      const result = await runToken(name, 'command-line');
+      if (result.confirmationRequired) {
+        // 危险命令交给确认面板，面板收起（PC 对话框此时 accept，由确认流程接管）。
+        element<HTMLDivElement>('command-palette').hidden = true;
+        return;
+      }
+      if (result.ok) {
+        // 与 PC executeCurrent 一致：成功才记入最近使用并关闭面板。
+        element<HTMLDivElement>('command-palette').hidden = true;
+        savePaletteRecent(pushRecent(loadPaletteRecent(), name));
+      }
+      // 失败保持面板打开可重试（与 PC 一致：失败不 accept）；错误已在状态栏提示。
+    })();
   };
 
   const renderPalette = (): void => {
     const list = element<HTMLUListElement>('palette-list');
-    const hits = filterCommands(element<HTMLInputElement>('palette-input').value).slice(0, 50);
+    // 与 PC rebuildList 一致：空查询 = 最近使用置顶 + 其余原序；行格式 title [name] {shortcut}。
+    const query = element<HTMLInputElement>('palette-input').value;
+    const hits = filterCommands(query, commandEntries, loadPaletteRecent()).slice(0, 50);
     list.innerHTML = '';
     hits.forEach((entry, index) => {
       const li = document.createElement('li');
-      li.textContent = `${entry.zhName || entry.name}  [${entry.name}]`;
+      let text = `${entry.zhName || entry.name}  [${entry.name}]`;
+      if (entry.shortcut) text += `  {${entry.shortcut}}`;
+      li.textContent = text;
+      li.title = entry.summary || entry.name;
       li.dataset.command = entry.name;
       li.dataset.index = String(index);
       li.addEventListener('click', () => executePaletteCommand(entry.name));
@@ -448,7 +518,7 @@ export function mountApp(
     element<HTMLInputElement>('client-id').value = store.state.clientId;
     element<HTMLInputElement>('session-id').value = store.state.sessionId;
     element<HTMLParagraphElement>('status').textContent =
-      `revision=${store.state.revision} · ${store.state.statusMessage}`;
+      `revision=${store.state.revision} · sync=${store.state.sseStatus} · ${store.state.statusMessage}`;
     element<HTMLParagraphElement>('webgl-status').textContent =
       `WebGL: ${store.state.webglStatus}`;
     const context = store.permissionContext();
@@ -464,6 +534,11 @@ export function mountApp(
     element<HTMLButtonElement>('submit-change-button').disabled = !canUse(context, 'submit');
     element<HTMLButtonElement>('save-button').disabled = !canUse(context, 'save');
     element<HTMLButtonElement>('export-button').disabled = !canUse(context, 'export');
+    element<HTMLButtonElement>('undo-button').disabled = !store.state.canUndo;
+    element<HTMLButtonElement>('redo-button').disabled = !store.state.canRedo;
+    element<HTMLButtonElement>('undo-button').title = store.state.undoLocked
+      ? translate(store.state.language, 'undoLocked')
+      : '';
     const pendingConfirm = store.state.pendingConfirmation;
     element<HTMLDivElement>('confirmation-panel').hidden = !pendingConfirm;
     element<HTMLSpanElement>('confirmation-message').textContent = pendingConfirm
@@ -476,9 +551,15 @@ export function mountApp(
     element<HTMLParagraphElement>('conflict-message').textContent = conflict
       ? `${conflict.message} · r${conflict.fromRevision} → r${conflict.toRevision}`
       : '';
+    element<HTMLParagraphElement>('conflict-entities').textContent =
+      conflict?.entityIds?.length
+        ? `涉及图元：${conflict.entityIds.join(', ')}（另一客户端可能正在编辑同一图元）`
+        : '';
     renderer.setGeometry(store.state.geometry);
     renderer.setLayers(store.state.pendingChanges);
     renderer.setPreview(machine.state.previewElements);
+    // 本地正在绘制的临时图元（同时发布给协同端）走独立渲染入口。
+    renderer.setLocalDraft(machine.state.previewElements);
     renderer.setPresence(store.state.presence);
     element<HTMLParagraphElement>('tool-prompt').textContent =
       `提示：${machine.prompt()} · 正交=${machine.state.ortho ? '开' : '关'} · ` +
@@ -516,8 +597,24 @@ export function mountApp(
       // 本地尚未提交的绘制不能被轮询拉取的正式版本覆盖；
       // 提交成功后再恢复以服务端正式版本为准。
       if (!localGeometryDirty) {
-        patch.geometry = asGeometry(JSON.parse(version.geometryJson));
+        const parsed = JSON.parse(version.geometryJson) as unknown;
+        // M6 版本守卫（PC applyDrawingJson 语义）：payload 为 PC 文档格式（含 app 键）时
+        // 先校验 formatVersion；未知版本明确失败，绝不按当前格式强行解析。
+        // 渲染封套（无 app 键，schemaVersion 为封套版本）跳过文档校验。
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            && 'app' in (parsed as Record<string, unknown>)) {
+          const guard = validateDocument(parsed);
+          if (!guard.ok) {
+            store.patch({ statusMessage: guard.error });
+            return;
+          }
+        }
+        patch.geometry = asGeometry(parsed);
       }
+      // M6：文档模型（PC toDrawingJson 顶层键全覆盖）随正式版本同步
+      patch.document = buildDocumentModel({
+        elements: (patch.geometry ?? store.state.geometry).elements,
+      });
       // 最近 2 秒内的用户动作反馈不被轮询覆盖，避免"执行成功"提示瞬间消失。
       if (Date.now() - lastActionAt > 2000) {
         patch.statusMessage = `synced ${pending.count} pending layer(s)`;
@@ -618,6 +715,45 @@ export function mountApp(
     }
   };
 
+  // ---- M10：SSE 实时推送订阅（轮询保留为降级路径）----
+  let unsubscribeEvents: (() => void) | null = null;
+  const connectEvents = (): void => {
+    if (!store.state.sessionId || !store.state.token) return;
+    unsubscribeEvents?.();
+    store.patch({ sseStatus: 'connecting' });
+    unsubscribeEvents = api.subscribeEvents(store.state.sessionId, {
+      onEvent: (type, payload) => {
+        store.patch({ lastEventAt: Date.now(), lastEventType: type });
+        if (type === 'presence') {
+          // presence 是易失可见性数据，直接 patch，不触发正式版本刷新。
+          const p = payload as Partial<PresenceState>;
+          store.patch({
+            presence: {
+              members: p.members ?? [],
+              cursors: p.cursors ?? [],
+              selections: p.selections ?? [],
+              drafts: p.drafts ?? [],
+            },
+          });
+          return;
+        }
+        if (type === 'ready') return;
+        // 写事件：立即重拉服务端权威状态（pending 图层、revision、sessionRole）。
+        // 本地草稿绝不参与覆盖——refresh() 内部已保护本地未提交绘制。
+        void refresh();
+        store.patch({ statusMessage: `event:${type}` });
+      },
+      onOpen: (reconnected) => {
+        store.patch({ sseStatus: 'live' });
+        if (reconnected) {
+          // 断线重连：按服务端 revision 追平（refresh 内比对，绝不覆盖本地草稿到正式版本）。
+          void refresh();
+        }
+      },
+      onError: () => store.patch({ sseStatus: 'reconnecting' }),
+    });
+  };
+
   const createSession = async (): Promise<void> => {
     const sessionId = element<HTMLInputElement>('session-id').value || 'session-web-1';
     const clientId = element<HTMLInputElement>('client-id').value || 'client-web-a';
@@ -625,6 +761,7 @@ export function mountApp(
     try {
       await api.createSession(sessionId, store.state.drawingId, clientId, store.state.userId);
       await refresh();
+      connectEvents();
     } catch (error) {
       store.patch({ statusMessage: (error as Error).message });
     }
@@ -635,26 +772,95 @@ export function mountApp(
     const clientId = element<HTMLInputElement>('client-id').value || 'client-web-a';
     store.patch({ sessionId, clientId });
     await refresh();
+    connectEvents();
+  };
+
+  // ---- M6：差分化撤销栈（复用 PC UndoDelta.h 思路：元素级差分 + aux 快照）----
+  // 鼠标绘制 / 菜单命令 / 命令行 / AI 四类输入统一经 runToken 汇聚，
+  // 在此层记录 before/after 差分，保证 undo/redo 对所有输入行为一致。
+  const undoStack = new DocumentUndoStack<GeometryElement>();
+  const documentSnapshot = (): DocumentSnapshot<GeometryElement> => ({
+    elements: store.state.geometry.elements,
+    aux: defaultDocumentAux(),
+  });
+  const syncUndoState = (partial: Partial<AppState> = {}): void => {
+    const geometry = partial.geometry ?? store.state.geometry;
+    store.patch({
+      ...partial,
+      // M6：文档模型（PC toDrawingJson 顶层键）随每次几何变更同步
+      document: buildDocumentModel({ elements: geometry.elements }),
+      canUndo: undoStack.canUndo,
+      canRedo: undoStack.canRedo,
+      undoLocked: undoStack.locked,
+    });
+  };
+  const commitDocumentStep = (label: string, source: CommandSource, before: GeometryElement[]): void => {
+    if (undoStack.locked) return;
+    undoStack.push(label, source, { elements: before, aux: defaultDocumentAux() }, documentSnapshot());
+    syncUndoState();
+  };
+  const doUndo = (): void => {
+    if (!undoStack.canUndo) return;
+    const result = undoStack.undo(documentSnapshot());
+    if (!result) return;
+    markAction();
+    localGeometryDirty = true;
+    syncUndoState({
+      geometry: { ...store.state.geometry, elements: result.elements },
+      statusMessage: `>> ${translate(store.state.language, 'undone')}`,
+    });
+  };
+  const doRedo = (): void => {
+    if (!undoStack.canRedo) return;
+    const result = undoStack.redo(documentSnapshot());
+    if (!result) return;
+    markAction();
+    localGeometryDirty = true;
+    syncUndoState({
+      geometry: { ...store.state.geometry, elements: result.elements },
+      statusMessage: `>> ${translate(store.state.language, 'redone')}`,
+    });
   };
 
   // 统一命令执行入口：菜单 / 命令行 / 命令面板 / 画布四条路径共用。
   // 打点防止轮询覆盖反馈；成功执行后标记本地几何脏，避免 refresh 把命令结果回滚成正式版本。
+  // M6：成功执行后记录差分化步骤（before/after），四类输入 undo/redo 行为一致。
   const runToken = async (
     token: string,
     source: CommandSource,
     confirmed = false,
   ) => {
     markAction();
+    const before = [...store.state.geometry.elements];
     const result = await bus.runToken(token, { source, confirmed });
-    if (result.ok) localGeometryDirty = true;
+    if (result.ok) {
+      localGeometryDirty = true;
+      commitDocumentStep(token, source, before);
+    }
     return result;
   };
 
-  // 危险命令二次确认入口：同样打点 + 保护本地几何。
+  // 交互结果提交：单 token 直接执行；多 token（如 hatch 先选中闭合边界再填充）按序执行。
+  const submitInteraction = (result: InteractionResult, source: CommandSource): void => {
+    const tokens = result.tokens;
+    if (tokens && tokens.length > 0) {
+      void (async () => {
+        for (const token of tokens) await runToken(token, source);
+      })();
+    } else if (result.token) {
+      void runToken(result.token, source);
+    }
+  };
+
+  // 危险命令二次确认入口：同样打点 + 保护本地几何；成功后同样记录差分化步骤。
   const confirmPendingCommand = async () => {
     markAction();
+    const before = [...store.state.geometry.elements];
     const result = await bus.confirmPending();
-    if (result.ok) localGeometryDirty = true;
+    if (result.ok) {
+      localGeometryDirty = true;
+      commitDocumentStep(`confirm:${store.state.pendingConfirmation?.token ?? 'danger'}`, 'command-line', before);
+    }
     return result;
   };
 
@@ -704,7 +910,7 @@ export function mountApp(
       lastInputPoint = null;
     }
     renderer.setPreview(machine.state.previewElements);
-    if (result.token) void runToken(result.token, 'command-line');
+    submitInteraction(result, 'command-line');
   };
 
   // 坐标字符串不在此解析：后端核心 SketchModel::parsePointToWorld 是唯一换算入口。
@@ -719,22 +925,26 @@ export function mountApp(
       renderer.setPreview(machine.state.previewElements);
       markAction();
       store.patch({ statusMessage: `>> ${text}  [坐标输入]` });
-      if (result.token) void runToken(result.token, 'command-line');
+      submitInteraction(result, 'command-line');
       return true;
     } catch {
       return false;
     }
   };
 
+  // PC 语义（CommandInterpreter.cpp:217-219）：↑↓ 历史记录全部输入命令（addHistory），
+  // 而空输入重复的 lastCommand_ 只在执行成功时更新——两者是相互独立的状态。
+  let lastSuccessfulCommand = '';
+
   const submitCommandLine = async (): Promise<void> => {
     const input = element<HTMLInputElement>('command-input');
     const raw = input.value.trim();
 
-    // 空输入：重复上一条成功命令（对应 AutoCAD 空格/回车重复）。
+    // 空输入：重复上一条成功命令（AutoCAD 空格/回车重复，PC CommandLine::repeatLastCommand）。
     if (!raw) {
-      const last = commandHistory.last;
       input.value = '';
-      if (last) {
+      if (lastSuccessfulCommand) {
+        const last = lastSuccessfulCommand;
         commandHistory.add(last);
         await runToken(last, 'command-line');
       }
@@ -742,10 +952,10 @@ export function mountApp(
     }
 
     // 绘制期：选项关键字优先，其次坐标；两者都不命中才按整行命令执行。
+    // PC 不把选项/坐标输入记入历史（CommandLine.cpp:111-125 仅 log + 信号）。
     if (machine.state.activeTool !== 'select') {
       const key = matchOption(raw, DRAW_OPTIONS);
       if (key) {
-        commandHistory.add(raw);
         applyDrawOption(key);
         markAction();
         input.value = '';
@@ -753,7 +963,6 @@ export function mountApp(
         return;
       }
       if (await injectCoordinate(raw)) {
-        commandHistory.add(raw);
         input.value = '';
         return;
       }
@@ -761,7 +970,8 @@ export function mountApp(
 
     commandHistory.add(raw);
     input.value = '';
-    await runToken(raw, 'command-line');
+    const result = await runToken(raw, 'command-line');
+    if (result.ok) lastSuccessfulCommand = raw;
   };
 
   const runCommand = async (
@@ -821,13 +1031,30 @@ export function mountApp(
     try {
       await api.submitChange(store.state.sessionId, change);
       localGeometryDirty = false;
-      store.patch({ conflict: null });
+      // M6：提交待确认变更后冻结本地撤销栈——payload 已按提交时整态登记，
+      // 本地回退会与已提交内容漂移；待变更被确认/拒绝前不允许单方撤销。
+      undoStack.lock('pending change submitted; local undo frozen');
+      const meta = makePendingLayerMeta(
+        store.state.clientId, store.state.userId, store.state.username,
+        store.state.geometry.elements.length,
+      );
+      store.patch({
+        conflict: null,
+        canUndo: false,
+        canRedo: false,
+        undoLocked: true,
+        // 每用户/客户端独立待确认层：与正式图纸分离存储与渲染（M6 图层语义）。
+        pendingLayers: [...store.state.pendingLayers.filter((l) => l.layerId !== meta.layerId), meta],
+        statusMessage: translate(store.state.language, 'pendingLayerSubmitted'),
+      });
       await refresh();
     } catch (error) {
       if (isConflictError(error)) {
         const fromRevision = change.expectedRevision;
         await refresh();
-        const conflict = conflictFromError(error, change.changeId, fromRevision, store.state.revision)!;
+        const conflict = conflictFromError(
+          error, change.changeId, fromRevision, store.state.revision,
+          changedEntityIds(store.state.geometry))!;
         store.patch({ conflict, statusMessage: `conflict: ${conflict.message}` });
       } else {
         store.patch({ statusMessage: (error as Error).message });
@@ -838,13 +1065,18 @@ export function mountApp(
   const confirmChange = async (change: PendingChange): Promise<void> => {
     try {
       await api.confirmChange(store.state.sessionId, change.changeId, store.state.clientId);
-      store.patch({ conflict: null });
+      // M6：变更确认进入正式版本后清空撤销栈——正式态由全体客户端共享，
+      // 任何单方 undo 都会破坏共享正式版本；之后的新本地步骤可继续推栈。
+      undoStack.reset();
+      store.patch({ conflict: null, canUndo: false, canRedo: false, undoLocked: false, pendingLayers: [] });
       await refresh();
     } catch (error) {
       if (isConflictError(error)) {
         const fromRevision = change.expectedRevision;
         await refresh();
-        const conflict = conflictFromError(error, change.changeId, fromRevision, store.state.revision)!;
+        const conflict = conflictFromError(
+          error, change.changeId, fromRevision, store.state.revision,
+          changedEntityIds(store.state.geometry))!;
         store.patch({ conflict, statusMessage: `conflict: ${conflict.message}` });
       } else {
         store.patch({ statusMessage: (error as Error).message });
@@ -855,13 +1087,17 @@ export function mountApp(
   const rejectChange = async (change: PendingChange): Promise<void> => {
     try {
       await api.rejectChange(store.state.sessionId, change.changeId, store.state.clientId);
-      store.patch({ conflict: null });
+      // M6：拒绝后同样清空撤销栈（提交时整态已登记，本地回退不再有意义）。
+      undoStack.reset();
+      store.patch({ conflict: null, canUndo: false, canRedo: false, undoLocked: false, pendingLayers: [] });
       await refresh();
     } catch (error) {
       if (isConflictError(error)) {
         const fromRevision = change.expectedRevision;
         await refresh();
-        const conflict = conflictFromError(error, change.changeId, fromRevision, store.state.revision)!;
+        const conflict = conflictFromError(
+          error, change.changeId, fromRevision, store.state.revision,
+          changedEntityIds(store.state.geometry))!;
         store.patch({ conflict, statusMessage: `conflict: ${conflict.message}` });
       } else {
         store.patch({ statusMessage: (error as Error).message });
@@ -887,13 +1123,17 @@ export function mountApp(
 
   const exportDrawing = async (): Promise<void> => {
     try {
-      await api.exportVersion(
+      const format = Number(element<HTMLSelectElement>('export-format').value);
+      const ext = ['json', 'dxf', 'dwg', 'step', 'pdf'][format] ?? 'json';
+      const result = await api.exportVersion(
         store.state.sessionId,
         store.state.drawingId,
         store.state.revision,
-        `web-export-r${store.state.revision}.json`,
+        `web-export-r${store.state.revision}.${ext}`,
+        format,
       );
-      store.patch({ statusMessage: `exported revision ${store.state.revision}` });
+      const source = (result as { source?: string }).source ?? 'formal_version';
+      store.patch({ statusMessage: `exported revision ${store.state.revision} (${source})` });
     } catch (error) {
       store.patch({ statusMessage: (error as Error).message });
     }
@@ -924,9 +1164,16 @@ export function mountApp(
   element<HTMLButtonElement>('execute-command-button').addEventListener('click', () => {
     void submitCommandLine();
   });
-  // PC CommandLine::keyPressEvent 对齐：Enter 提交 / Tab 补全 / ↑↓ 历史 / 空输入空格重复。
+  // PC CommandLine::keyPressEvent 对齐：Enter 提交 / Tab 补全 / ↑↓ 历史 / 空输入空格重复 / 空输入 Del 删除选中。
   element<HTMLInputElement>('command-input').addEventListener('keydown', async (event) => {
     const input = event.currentTarget as HTMLInputElement;
+    // PC（CommandLine.cpp:140-143）：命令行内容为空时 Del 删除当前选中图元
+    //（QLineEdit 会吃掉 Delete 的 ShortcutOverride，菜单快捷键到不了画布）。
+    if (event.key === 'Delete' && input.value.trim() === '') {
+      event.preventDefault();
+      void deleteSelectedElements();
+      return;
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
       void submitCommandLine();
@@ -959,6 +1206,8 @@ export function mountApp(
   element<HTMLButtonElement>('confirm-danger-button').addEventListener('click', () => {
     void confirmPendingCommand();
   });
+  element<HTMLButtonElement>('undo-button').addEventListener('click', () => doUndo());
+  element<HTMLButtonElement>('redo-button').addEventListener('click', () => doRedo());
   element<HTMLButtonElement>('ai-run-button').addEventListener('click', () => void runAi());
   element<HTMLButtonElement>('stdpart-button').addEventListener('click', () => void runStdPart());
   element<HTMLButtonElement>('submit-change-button').addEventListener('click', () => { markAction(); void submitPending(); });
@@ -971,6 +1220,16 @@ export function mountApp(
     markAction();
     await refresh();
     store.patch({ conflict: null, statusMessage: `reloaded to revision ${store.state.revision}` });
+  });
+  // M9：用户选择"放弃本次变更"——丢弃本地冲突变更，重新拉取服务端正式版本。
+  // 不向服务端提交任何内容，绝不以本地状态静默覆盖他人修改。
+  element<HTMLButtonElement>('discard-conflict-button').addEventListener('click', async () => {
+    markAction();
+    const discarded = store.state.conflict?.changeId ?? '';
+    undoStack.reset();
+    store.patch({ conflict: null, canUndo: false, canRedo: false, undoLocked: false, pendingLayers: [] });
+    await refresh();
+    store.patch({ statusMessage: `discarded local change ${discarded}; reverted to revision ${store.state.revision}` });
   });
   element<HTMLButtonElement>('language-button').addEventListener('click', () => {
     markAction();
@@ -1018,7 +1277,11 @@ export function mountApp(
   let lastY = 0;
   let moved = false;
   let lastPresenceAt = 0;
-  let gripTarget: { index: number; id: number; start: Point; original: GeometryElement } | null = null;
+  let gripTarget: {
+    index: number; kind: GripHandle['kind']; id: number; start: Point; original: GeometryElement;
+  } | null = null;
+  // 框选橡皮筋起点（NDC）。
+  let marqueeStart: { x: number; y: number } | null = null;
   const toolSelect = element<HTMLSelectElement>('canvas-tool');
 
   // 画布平移（鼠标右键拖拽，与 PC 端一致）：dx/dy 为 NDC 增量，
@@ -1031,6 +1294,8 @@ export function mountApp(
   const context = (): InteractionContext => ({
     geometry: store.state.geometry,
     scale: renderer.snapshot().scale,
+    // 容差与 PC 的 worldTol() 同源：8 屏幕像素按当前缩放换算成世界单位。
+    toleranceWorld: renderer.worldTolerance(8),
     tolerancePx: 8,
     gridStep: 10,
   });
@@ -1040,16 +1305,24 @@ export function mountApp(
     const height = canvas.clientHeight || canvas.height;
     const nx = (event.offsetX / width) * 2 - 1;
     const ny = 1 - (event.offsetY / height) * 2;
-    const snapshot = renderer.snapshot();
+    return renderer.worldFromNdc(nx, ny);
+  };
+
+  // NDC（-1..1）坐标：拾取、框选、缩放锚点共用同一换算入口。
+  const ndcPoint = (event: { offsetX: number; offsetY: number }): { x: number; y: number } => {
+    const width = canvas.clientWidth || canvas.width;
+    const height = canvas.clientHeight || canvas.height;
     return {
-      x: (nx / snapshot.aspect - snapshot.offsetX) / snapshot.scale,
-      y: (ny - snapshot.offsetY) / snapshot.scale,
+      x: (event.offsetX / width) * 2 - 1,
+      y: 1 - (event.offsetY / height) * 2,
     };
   };
 
   const applyOption = (key: string): void => {
     const result = machine.onOption(key);
-    if (result.token) void runToken(result.token, 'canvas');
+    submitInteraction(result, 'canvas');
+    // ESC/ENTER 等选项会清空追踪辅助线，及时同步到渲染器。
+    renderer.setTrackGuides(machine.state.trackGuides);
     markAction();
     store.patch({ statusMessage: `${key} · ${machine.prompt()}` });
   };
@@ -1057,7 +1330,10 @@ export function mountApp(
   const publishPresence = (point?: Point): void => {
     if (!store.state.sessionId) return;
     const now = Date.now();
-    if (now - lastPresenceAt < 500) return;
+    // M10：临时图元需及时可见——绘制预览期缩短节流到 100ms；
+    // 静态光标仍走 500ms，避免高频 POST 压垮后端。
+    const drafting = machine.state.previewElements.length > 0;
+    if (now - lastPresenceAt < (drafting ? 100 : 500)) return;
     lastPresenceAt = now;
     const presence: PresenceState = {
       members: [store.state.clientId],
@@ -1081,16 +1357,25 @@ export function mountApp(
     void api.publishPresence(store.state.sessionId, presence).catch(() => undefined);
   };
 
-  const nearestGrip = (point: Point): { index: number; id: number; original: GeometryElement } | null => {
-    const tolerance = 8 / Math.max(renderer.snapshot().scale, 1e-6);
-    let best: { index: number; id: number; original: GeometryElement } | null = null;
+  const nearestGrip = (point: Point): {
+    index: number; kind: GripHandle['kind']; id: number; original: GeometryElement;
+  } | null => {
+    const tolerance = renderer.worldTolerance(8);
+    let best: {
+      index: number; kind: GripHandle['kind']; id: number; original: GeometryElement;
+    } | null = null;
     let bestDistance = tolerance;
-    store.state.geometry.elements.forEach((element, index) => {
-      for (const p of element.points ?? []) {
-        const d = Math.hypot(point.x - p.x, point.y - p.y);
+    store.state.geometry.elements.forEach((element, idx) => {
+      for (const handle of gripHandles(element)) {
+        const d = Math.hypot(point.x - handle.point.x, point.y - handle.point.y);
         if (d <= bestDistance) {
           bestDistance = d;
-          best = { index, id: (element.id as number | undefined) ?? index + 1, original: element };
+          best = {
+            index: handle.index,
+            kind: handle.kind,
+            id: (element.id as number | undefined) ?? idx + 1,
+            original: element,
+          };
         }
       }
     });
@@ -1158,13 +1443,106 @@ export function mountApp(
   ]) {
     element<HTMLButtonElement>(id).addEventListener('click', () => applyOption(key));
   }
+  // ---- 全局快捷键 ----
+  // 映射表 = catalog shortcut 字段（PC 单一数据源，shortcutBindings() 动态生成）
+  //   + PC MainWindow 硬编码键（每条注明来源，见下方注释）。
+  // 交互层已有本地点的对（ortho=F8 / grid=F9 / polar=F10）保持本地交互语义
+  //（与画布按钮行为一致），不作为命令 token 发后端，避免双轨状态。
+  const INTERACTION_HANDLED = new Set(['ortho', 'grid', 'polar']);
+  const dispatchCatalogShortcut = (event: KeyboardEvent): boolean => {
+    for (const binding of shortcutBindings()) {
+      if (INTERACTION_HANDLED.has(binding.command)) continue;
+      if (matchesShortcut(event, binding)) {
+        event.preventDefault();
+        void runMenuCommand(binding.command);
+        return true;
+      }
+    }
+    return false;
+  };
   window.addEventListener('keydown', (event) => {
+    // Esc 优先级：收起展开下拉 → 收起上下文菜单 → 收起命令面板 →
+    // select 态有选区 = select_none（PC catalog select_none=Esc，本地选择集同步）
+    // → 绘制态 = 取消当前绘制。
     if (event.key === 'Escape') {
-      // Esc 优先收起展开的菜单；若没有展开的菜单再取消当前绘制。
       if (allMenus().some((menu) => menu.open)) {
         closeAllMenus();
         return;
       }
+      if (!contextMenu.hidden) {
+        closeContextMenu();
+        return;
+      }
+      if (!element<HTMLDivElement>('command-palette').hidden) {
+        element<HTMLDivElement>('command-palette').hidden = true;
+        return;
+      }
+      if (machine.state.activeTool === 'select' && machine.state.selectedIds.length > 0) {
+        event.preventDefault();
+        void runToken('select_none', 'menu');
+        machine.state.selectedIds = [];
+        renderer.select(null);
+        return;
+      }
+    }
+    // 输入框聚焦时不抢键（命令行输入框有自己的 Tab/↑↓/Enter 处理器）。
+    const target = event.target as HTMLElement | null;
+    if (target
+      && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
+        || target.tagName === 'SELECT' || target.isContentEditable)) {
+      return;
+    }
+    if (dispatchCatalogShortcut(event)) return;
+    // PC MainWindow 补充键（catalog shortcut 字段未覆盖）：
+    //   Ctrl+Shift+K 全部不选（MainWindow.cpp:2103）
+    //   Ctrl+Shift+I 反选（MainWindow.cpp:2126）
+    //   Delete 删除选中（PC DeleteKeyFilter，GraphicsView::handleDeleteKey）
+    //   Ctrl+S 保存（MainWindow.cpp:1429）
+    //   Ctrl+0 适配窗口（MainWindow.cpp:2222）
+    //   F7 栅格（MainWindow.cpp:2226）/ F10 极轴（catalog polar=F10）
+    if (event.ctrlKey && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      void runToken('select_none', 'menu');
+      machine.state.selectedIds = [];
+      renderer.select(null);
+      return;
+    }
+    if (event.ctrlKey && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'i') {
+      event.preventDefault();
+      void (async () => {
+        const result = await runToken('invert', 'menu');
+        if (result.ok) syncSelectionAfterCommand('invert-local');
+      })();
+      return;
+    }
+    if (event.key === 'Delete' && machine.state.activeTool === 'select'
+      && machine.state.selectedIds.length > 0) {
+      event.preventDefault();
+      void deleteSelectedElements();
+      return;
+    }
+    if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      markAction();
+      void save();
+      return;
+    }
+    if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key === '0') {
+      event.preventDefault();
+      markAction();
+      renderer.fitToScreen();
+      store.patch({ statusMessage: '缩放范围' });
+      return;
+    }
+    if (event.key === 'F7') {
+      event.preventDefault();
+      applyOption('F9');
+      return;
+    }
+    if (event.key === 'F10') {
+      event.preventDefault();
+      applyOption('P');
+      return;
     }
     const key = event.key === 'Escape' ? 'ESC'
       : event.key === 'Enter' ? 'ENTER'
@@ -1174,18 +1552,142 @@ export function mountApp(
       applyOption(key);
     }
   });
+  // ---- 右键上下文菜单：两上下文与 PC GraphicsView::showContextMenu 一致 ----
+  // 触发条件同样对齐 PC：select 态 + 右键单击（未拖拽平移）；绘制命令期间的
+  // 右键语义（结束/取消当前绘制）不受影响。
+  const contextMenu = element<HTMLDivElement>('context-menu');
+  const closeContextMenu = (): void => { contextMenu.hidden = true; };
+
+  // 删除选中图元（PC DeleteKeyFilter / 右键菜单「删除」同一路径）：
+  // PC DeleteCommand 每次显式接一个 id，批量删除 = 按选中 id 顺序发多个 token。
+  const deleteSelectedElements = async (): Promise<void> => {
+    const ids = [...machine.state.selectedIds];
+    if (ids.length === 0) {
+      store.patch({ statusMessage: '无可删除图元（请先选中）' });
+      return;
+    }
+    for (const id of ids) {
+      const result = await runToken(`delete ${id}`, 'menu');
+      if (!result.ok && !result.confirmationRequired) break;
+    }
+    machine.state.selectedIds = [];
+    renderer.select(null);
+  };
+
+  // 选择族命令在后端执行成功后同步本地选择集，使效果在 Web 画布上立即可见。
+  const syncSelectionAfterCommand = (local: string): void => {
+    const elements = store.state.geometry.elements;
+    const indexById = new Map<number, number>();
+    const allIds: number[] = [];
+    elements.forEach((el, i) => {
+      const id = (el.id as number | undefined) ?? i + 1;
+      allIds.push(id);
+      indexById.set(id, i);
+    });
+    if (local === 'select-all') {
+      machine.state.selectedIds = [...allIds];
+      renderer.selectMany(elements.map((_, i) => i));
+    } else if (local === 'select-none') {
+      machine.state.selectedIds = [];
+      renderer.select(null);
+    } else if (local === 'invert-local') {
+      const selected = new Set(machine.state.selectedIds);
+      machine.state.selectedIds = allIds.filter((id) => !selected.has(id));
+      renderer.selectMany(
+        machine.state.selectedIds
+          .map((id) => indexById.get(id) ?? -1)
+          .filter((i) => i >= 0),
+      );
+    }
+  };
+
+  const runContextItem = async (item: ContextMenuItem): Promise<void> => {
+    markAction();
+    if (item.local === 'delete-selected') {
+      await deleteSelectedElements();
+      return;
+    }
+    if (item.local === 'properties') {
+      // Web 无属性 dock：在状态栏展示选中图元信息（PC 属性面板的降级呈现，详见工作记录）。
+      const ids = machine.state.selectedIds;
+      const parts = ids.map((id) => {
+        const el = store.state.geometry.elements.find((e) => (e.id as number | undefined) === id);
+        return el ? `#${id}:${el.type}` : `#${id}`;
+      });
+      store.patch({ statusMessage: `特性：${parts.join(' ') || '无选中图元'}` });
+      return;
+    }
+    if (item.local === 'fit') {
+      renderer.fitToScreen();
+      store.patch({ statusMessage: '缩放范围' });
+      return;
+    }
+    if (item.local === 'grid-toggle') {
+      // Web 的单一栅格概念 = 捕捉栅格（与「栅格 F9」按钮一致；与 PC 菜单 F7 的差异见工作记录）。
+      applyOption('F9');
+      return;
+    }
+    if (item.command) {
+      const result = await runToken(item.command, 'menu');
+      if (result.ok && item.local) syncSelectionAfterCommand(item.local);
+    }
+  };
+
+  const showContextMenuAt = (clientX: number, clientY: number): void => {
+    const items = contextMenuItems(machine.state.selectedIds.length, machine.state.snapMode === 'grid');
+    const canExecute = canUse(store.permissionContext(), 'execute');
+    contextMenu.innerHTML = '';
+    for (const item of items) {
+      const button = document.createElement('button');
+      button.textContent = item.label;
+      // 命令类动作需 execute 权限；纯本地查看类操作（特性/缩放/栅格）保持可用。
+      button.disabled = (item.command !== undefined || item.local === 'delete-selected') && !canExecute;
+      button.addEventListener('click', () => {
+        closeContextMenu();
+        void runContextItem(item);
+      });
+      contextMenu.appendChild(button);
+      if (item.separatorAfter) contextMenu.appendChild(document.createElement('hr'));
+    }
+    contextMenu.hidden = false;
+    // 边界钳制：不溢出视口右/下边缘。
+    const rect = contextMenu.getBoundingClientRect();
+    contextMenu.style.left = `${Math.max(0, Math.min(clientX, window.innerWidth - rect.width - 8))}px`;
+    contextMenu.style.top = `${Math.max(0, Math.min(clientY, window.innerHeight - rect.height - 8))}px`;
+  };
+
+  // 点击上下文菜单外部区域时收起（与菜单下拉的收起行为一致）。
+  document.addEventListener('click', (event) => {
+    if (!contextMenu.hidden && !contextMenu.contains(event.target as Node)) closeContextMenu();
+  });
+
   canvas.addEventListener('contextmenu', (event) => {
     event.preventDefault();
-    // 右键拖拽平移时不打断当前绘制；纯右键点击（未移动）才取消。
+    // 右键拖拽平移时不打断当前绘制；纯右键点击（未移动）：
+    //   select 态 → 上下文菜单（对齐 PC showContextMenu）；绘制态 → 结束/取消当前绘制。
     if (!rightMoved) {
+      if (machine.state.activeTool === 'select') {
+        showContextMenuAt(event.clientX, event.clientY);
+        return;
+      }
       machine.onCancel();
+      renderer.setTrackGuides([]);
       gripTarget = null;
-      store.patch({ statusMessage: machine.prompt() });
+      // M10：取消绘制时清空远端临时图元，避免 B 端残留"正在绘制"的线。
+      if (store.state.sessionId) {
+        void api.publishDraft(store.state.sessionId, store.state.clientId, [])
+          .catch(() => undefined);
+      }
+      // PC 语义：绘制中右键 = 退出绘制工具、回到选择状态（GraphicsView.cpp:3558）。
+      machine.onActivate('select');
+      toolSelect.value = 'select';
+      store.patch({ statusMessage: '已退出绘制工具，回到选择状态' });
     }
   });
 
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button === 2) {
+    // PC 语义：右键/中键拖拽 = 平移，左键 = 选择（框选或点选）。
+    if (event.button === 2 || event.button === 1) {
       panning = true; rightMoved = false;
       lastX = event.offsetX; lastY = event.offsetY;
       canvas.setPointerCapture(event.pointerId);
@@ -1194,6 +1696,13 @@ export function mountApp(
     dragging = true; moved = false;
     lastX = event.offsetX; lastY = event.offsetY;
     canvas.setPointerCapture(event.pointerId);
+    // 选择模式下左键拖拽 = 框选（PC 橡皮筋）；已抓住夹点时优先走夹点拖动。
+    if (machine.state.activeTool === 'select' && !gripTarget) {
+      marqueeStart = ndcPoint(event);
+      renderer.setMarquee({
+        x0: marqueeStart.x, y0: marqueeStart.y, x1: marqueeStart.x, y1: marqueeStart.y,
+      });
+    }
   });
   canvas.addEventListener('pointermove', (event) => {
     const world = worldPoint(event);
@@ -1218,6 +1727,14 @@ export function mountApp(
       return;
     }
     if (dragging && machine.state.activeTool === 'select') {
+      if (marqueeStart) {
+        const ndc = ndcPoint(event);
+        renderer.setMarquee({ x0: marqueeStart.x, y0: marqueeStart.y, x1: ndc.x, y1: ndc.y });
+        moved = true;
+        lastX = event.offsetX; lastY = event.offsetY;
+        publishPresence(world);
+        return;
+      }
       const width = canvas.clientWidth || canvas.width;
       const height = canvas.clientHeight || canvas.height;
       const dx = (event.offsetX - lastX) / (width / 2);
@@ -1227,6 +1744,13 @@ export function mountApp(
     } else {
       machine.onMove(world, context());
       renderer.setPreview(machine.state.previewElements);
+      renderer.setTrackGuides(machine.state.trackGuides);
+      // 对象捕捉提示：命中时显示 PC 对应的捕捉类型名（与 snapTypeLabel 同源语义）。
+      const snap = machine.state.snapResult;
+      if (snap) {
+        element<HTMLElement>('status').textContent =
+          `捕捉：${SNAP_LABELS[snap.type]} (${snap.point.x.toFixed(2)}, ${snap.point.y.toFixed(2)})`;
+      }
     }
     lastX = event.offsetX; lastY = event.offsetY;
     publishPresence(world);
@@ -1242,21 +1766,50 @@ export function mountApp(
 
     if (machine.state.activeTool === 'select') {
       if (gripTarget && moved) {
-        const dx = world.x - gripTarget.start.x;
-        const dy = world.y - gripTarget.start.y;
-        const id = gripTarget.id;
+        const { id, index, kind } = gripTarget;
         gripTarget = null;
         machine.state.previewElements = [];
         localGeometryDirty = true;
-        void runToken(`select_entity ${id}`, 'canvas')
-          .then(() => runToken(`move ${dx.toFixed(3)} ${dy.toFixed(3)}`, 'canvas'));
-        store.patch({ statusMessage: `grip move submitted #${id}` });
+        // 单次原子提交：端点/圆心/半径走 core 的 setElementHandle；
+        // index=-1 的中点/中心手柄由服务端按质心平移处理。
+        const token = `grip ${id} ${index} ${world.x.toFixed(3)},${world.y.toFixed(3)}`;
+        void runToken(token, 'canvas');
+        store.patch({ statusMessage: `grip ${kind} submitted #${id}/${index}` });
+        return;
+      }
+      // 框选：退化选框按点击拾取（真实几何距离命中），有效选框按包围盒相交命中。
+      if (marqueeStart) {
+        const start = marqueeStart;
+        const ndc = ndcPoint(event);
+        marqueeStart = null;
+        renderer.setMarquee(null);
+        const a = renderer.worldFromNdc(start.x, start.y);
+        const b = renderer.worldFromNdc(ndc.x, ndc.y);
+        const tolerance = renderer.worldTolerance(8);
+        if (Math.abs(b.x - a.x) < tolerance && Math.abs(b.y - a.y) < tolerance) {
+          const index = renderer.pick(ndc.x, ndc.y);
+          renderer.select(index);
+          machine.state.selectedIds = index === null
+            ? []
+            : [(store.state.geometry.elements[index]?.id as number | undefined) ?? index + 1];
+          store.patch({
+            statusMessage: index === null
+              ? 'no element selected'
+              : `selected #${index}`,
+          });
+        } else {
+          const hits = renderer.boxSelect(start.x, start.y, ndc.x, ndc.y);
+          renderer.selectMany(hits);
+          machine.state.selectedIds = hits.map(
+            (index) => (store.state.geometry.elements[index]?.id as number | undefined) ?? index + 1,
+          );
+          store.patch({ statusMessage: `框选完成：选中 ${hits.length} 个图元` });
+        }
         return;
       }
       if (!moved) {
-        const nx = (event.offsetX / (canvas.clientWidth || canvas.width)) * 2 - 1;
-        const ny = 1 - (event.offsetY / (canvas.clientHeight || canvas.height)) * 2;
-        renderer.select(renderer.pick(nx, ny));
+        const ndc = ndcPoint(event);
+        renderer.select(renderer.pick(ndc.x, ndc.y));
         const index = renderer.snapshot().selectedIndex;
         machine.state.selectedIds = index === null ? []
           : [(store.state.geometry.elements[index]?.id as number | undefined) ?? index + 1];
@@ -1271,8 +1824,8 @@ export function mountApp(
     if (moved) return;
     const result = machine.onPress(world, context());
     renderer.setPreview(machine.state.previewElements);
-    if (result.token) {
-      void runToken(result.token, 'canvas');
+    if (result.token || result.tokens) {
+      submitInteraction(result, 'canvas');
       if (store.state.sessionId) {
         void api.publishDraft(store.state.sessionId, store.state.clientId, [])
           .catch(() => undefined);
@@ -1287,7 +1840,9 @@ export function mountApp(
   });
   canvas.addEventListener('wheel', (event) => {
     event.preventDefault();
-    renderer.zoom(event.deltaY < 0 ? 1.12 : 0.89);
+    // PC 语义：滚轮缩放以光标位置为锚点。
+    const ndc = ndcPoint(event);
+    renderer.zoomAtNdc(event.deltaY < 0 ? 1.12 : 0.89, ndc.x, ndc.y);
   }, { passive: false });
 
   // 画布尺寸随布局变化（初始布局、窗口缩放）时同步 WebGL 视口与 aspect，

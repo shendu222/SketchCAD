@@ -21,8 +21,8 @@ describe('M4 menu single source of truth', () => {
     expect(featureEntries[31].id).toBe('BatchSign');
   });
 
-  it('command catalog mirrors PC command_catalog.json (223 entries)', () => {
-    expect(commandEntries).toHaveLength(223);
+  it('command catalog mirrors PC command_catalog.json (224 entries)', () => {
+    expect(commandEntries).toHaveLength(224);
   });
 
   it('groups features by group like PC submenus', () => {
@@ -82,8 +82,8 @@ describe('M4 evaluateFeature admission', () => {
 });
 
 describe('M4 command palette fuzzy matching', () => {
-  const entry = (name: string, zhName = ''): Parameters<typeof fuzzyScore>[1] =>
-    ({ name, zhName, category: '', summary: '', shortcut: '' });
+  const entry = (name: string, zhName = '', aliases: string[] = []): Parameters<typeof fuzzyScore>[1] =>
+    ({ name, zhName, category: '', summary: '', shortcut: '', aliases });
 
   it('exact name match scores highest (200)', () => {
     expect(fuzzyScore('line', entry('line', '直线'))).toBe(200);

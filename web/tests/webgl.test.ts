@@ -1,61 +1,6 @@
 ﻿import { describe, expect, it } from 'vitest';
 import { WebGLRenderer } from '../src/webgl';
-
-interface FakeGL {
-  calls: Array<[string, ...unknown[]]>;
-  gl: WebGLRenderingContext;
-}
-
-function createFakeGL(): FakeGL {
-  const calls: Array<[string, ...unknown[]]> = [];
-  const gl = {
-    VERTEX_SHADER: 1,
-    FRAGMENT_SHADER: 2,
-    COMPILE_STATUS: 3,
-    LINK_STATUS: 4,
-    ARRAY_BUFFER: 5,
-    STATIC_DRAW: 6,
-    FLOAT: 7,
-    COLOR_BUFFER_BIT: 8,
-    LINES: 9,
-    createShader: () => ({}),
-    shaderSource: () => calls.push(['shaderSource']),
-    compileShader: () => calls.push(['compileShader']),
-    getShaderParameter: () => true,
-    createProgram: () => ({}),
-    attachShader: () => calls.push(['attachShader']),
-    linkProgram: () => calls.push(['linkProgram']),
-    getProgramParameter: () => true,
-    createBuffer: () => ({}),
-    getAttribLocation: () => 0,
-    getUniformLocation: (_program: unknown, name: string) => name,
-    viewport: () => calls.push(['viewport']),
-    clearColor: () => calls.push(['clearColor']),
-    clear: () => calls.push(['clear']),
-    useProgram: () => calls.push(['useProgram']),
-    bindBuffer: () => calls.push(['bindBuffer']),
-    bufferData: (_target: unknown, data: Float32Array) =>
-      calls.push(['bufferData', data.length]),
-    enableVertexAttribArray: () => calls.push(['enableVertexAttribArray']),
-    vertexAttribPointer: () => calls.push(['vertexAttribPointer']),
-    uniform2f: () => calls.push(['uniform2f']),
-    uniform1f: () => calls.push(['uniform1f']),
-    uniform4f: () => calls.push(['uniform4f']),
-    drawArrays: (_mode: number, _first: number, count: number) =>
-      calls.push(['drawArrays', count]),
-  };
-  return { calls, gl: gl as unknown as WebGLRenderingContext };
-}
-
-function createCanvas(gl: WebGLRenderingContext): HTMLCanvasElement {
-  return {
-    width: 800,
-    height: 480,
-    clientWidth: 800,
-    clientHeight: 480,
-    getContext: () => gl,
-  } as unknown as HTMLCanvasElement;
-}
+import { createCanvas, createFakeGL } from './fakeGL';
 
 describe('WebGLRenderer', () => {
   it('initializes shaders, program and buffer', () => {
@@ -66,7 +11,11 @@ describe('WebGLRenderer', () => {
       schemaVersion: 1,
       engine: 'test',
       deterministic: true,
-      elements: [{ type: 'line', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] }],
+      elements: [{
+        type: 'line',
+        points: [{ x: 0, y: 0 }, { x: 10, y: 0 }],
+        render: { kind: 'line', valid: true, a: { x: 0, y: 0 }, b: { x: 10, y: 0 } },
+      }],
     });
     expect(fake.calls.some((call) => call[0] === 'compileShader')).toBe(true);
     expect(fake.calls.some((call) => call[0] === 'linkProgram')).toBe(true);
@@ -81,7 +30,21 @@ describe('WebGLRenderer', () => {
       schemaVersion: 1,
       engine: 'test',
       deterministic: true,
-      elements: [{ type: 'line', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] }, { type: 'circle', radius: 3, x1: 2, y1: 2, x2: 8, y2: 8 }],
+      elements: [
+        {
+          type: 'line',
+          render: { kind: 'line', valid: true, a: { x: 0, y: 0 }, b: { x: 10, y: 0 } },
+        },
+        {
+          type: 'circle',
+          radius: 3,
+          x1: 2,
+          y1: 2,
+          x2: 8,
+          y2: 8,
+          render: { kind: 'circle', valid: true, center: { x: 5, y: 5 }, radius: 3 },
+        },
+      ],
     });
     renderer.setLayers([
       {
@@ -90,7 +53,16 @@ describe('WebGLRenderer', () => {
         authorUserId: 'u1',
         authorClientId: 'client-a',
         clientId: 'client-a',
-        payloadJson: '{}',
+        payloadJson: JSON.stringify({
+          schemaVersion: 1,
+          engine: 'test',
+          deterministic: true,
+          elements: [{
+            type: 'line',
+            layerId: 'layer-a',
+            render: { kind: 'line', valid: true, a: { x: 0, y: 5 }, b: { x: 10, y: 5 } },
+          }],
+        }),
         contentHash: 'h',
         idempotencyKey: 'k',
         expectedRevision: 7,
@@ -101,7 +73,9 @@ describe('WebGLRenderer', () => {
     const draws = fake.calls.filter((call) => call[0] === 'drawArrays');
     expect(draws.length).toBeGreaterThan(0);
     expect(renderer.snapshot().highlightedLayerId).toBe('layer-a');
+    // 2 个正式图元 + 1 个待确认图层内的图元。
     expect(renderer.snapshot().elementCount).toBe(3);
+    expect(renderer.snapshot().layerCount).toBe(1);
   });
 
   it('supports pan, zoom and selection', () => {
@@ -112,7 +86,21 @@ describe('WebGLRenderer', () => {
       schemaVersion: 1,
       engine: 'test',
       deterministic: true,
-      elements: [{ type: 'line', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] }, { type: 'circle', radius: 3, x1: 2, y1: 2, x2: 8, y2: 8 }],
+      elements: [
+        {
+          type: 'line',
+          render: { kind: 'line', valid: true, a: { x: 0, y: 0 }, b: { x: 10, y: 0 } },
+        },
+        {
+          type: 'circle',
+          radius: 3,
+          x1: 2,
+          y1: 2,
+          x2: 8,
+          y2: 8,
+          render: { kind: 'circle', valid: true, center: { x: 5, y: 5 }, radius: 3 },
+        },
+      ],
     });
     renderer.pan(12, -8);
     renderer.zoom(1.5, 12, -8);
@@ -125,6 +113,29 @@ describe('WebGLRenderer', () => {
     // 宽高比修正后，世界 (0,0) 落在 NDC x = offsetX * aspect 处。
     expect(renderer.pick(snapshot.offsetX * snapshot.aspect, snapshot.offsetY)).toBe(0);
   });
+
+  it('exposes collaboration render state counters', () => {
+    const fake = createFakeGL();
+    const renderer = new WebGLRenderer(createCanvas(fake.gl), fake.gl);
+    renderer.init();
+    renderer.setRemoteCursors([{ userId: 'u1', clientId: 'c1', username: 'u', x: 1, y: 2 }]);
+    renderer.setRemoteSelections([{ userId: 'u1', clientId: 'c1', ids: [1, 2] }]);
+    renderer.setRemoteDrafts([{
+      clientId: 'c1',
+      elements: [{
+        type: 'line',
+        points: [{ x: 0, y: 0 }, { x: 5, y: 0 }],
+      }],
+    }]);
+    renderer.setLocalDraft([{
+      type: 'line',
+      points: [{ x: 0, y: 0 }, { x: 5, y: 0 }],
+    }]);
+    const snapshot = renderer.snapshot();
+    expect(snapshot.remoteCursorCount).toBe(1);
+    expect(snapshot.remoteSelectionCount).toBe(1);
+    expect(snapshot.remoteDraftCount).toBe(1);
+    expect(snapshot.localDraftCount).toBe(1);
+    expect(snapshot.layerCount).toBe(0);
+  });
 });
-
-

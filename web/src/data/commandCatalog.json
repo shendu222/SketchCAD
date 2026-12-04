@@ -4,1560 +4,1899 @@
     "zhName": "标准件",
     "category": "绘图",
     "summary": "按标准件类型与规格直接从原图模板生成标准件（对应菜单【绘图】-【标准件】）",
-    "shortcut": "绘图>标准件"
+    "shortcut": "绘图>标准件",
+    "aliases": []
   },
   {
     "name": "line",
     "zhName": "直线",
     "category": "绘图",
     "summary": "两点绘制直线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "l"
+    ]
   },
   {
     "name": "circle",
     "zhName": "圆",
     "category": "绘图",
     "summary": "圆心 + 半径绘制圆",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "c"
+    ]
   },
   {
     "name": "circle3p",
     "zhName": "三点圆",
     "category": "绘图",
     "summary": "过三点绘制圆",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc",
     "zhName": "圆弧",
     "category": "绘图",
     "summary": "圆心 + 半径 + 起止角绘制圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "a"
+    ]
   },
   {
     "name": "ellipse",
     "zhName": "椭圆",
     "category": "绘图",
     "summary": "圆心 + 长/短半轴绘制椭圆；省略参数时用默认椭圆",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "rect",
     "zhName": "矩形",
     "category": "绘图",
     "summary": "两角点绘制矩形",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "rec"
+    ]
   },
   {
     "name": "poly",
     "zhName": "多边形",
     "category": "绘图",
     "summary": "依次输入顶点绘制多边形（首末自动闭合）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "poly_regular",
     "zhName": "正多边形(内接)",
     "category": "绘图",
     "summary": "中心 + 外接圆半径（或边长）生成正多边形",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "poly_circumscribed",
     "zhName": "正多边形(外切)",
     "category": "绘图",
     "summary": "中心 + 边心距生成正多边形",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "poly_edge",
     "zhName": "正多边形(边长)",
     "category": "绘图",
     "summary": "给定一条边生成正多边形（边起终点 + 边数）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "poly_star",
     "zhName": "星形",
     "category": "绘图",
     "summary": "中心 + 外半径生成星形",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline",
     "zhName": "样条曲线",
     "category": "绘图",
     "summary": "依次输入顶点绘制样条曲线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "point",
     "zhName": "点",
     "category": "绘图",
     "summary": "绘制单个或多个点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xh",
     "zhName": "序号球标",
     "category": "绘图",
     "summary": "为选中对象生成序号球标并写入明细表（BOM）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline",
     "zhName": "构造线",
     "category": "绘图",
     "summary": "无限长构造直线（过点+角度 / 两点 / 平行 / 平分）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "xl"
+    ]
   },
   {
     "name": "hatch",
     "zhName": "图案填充",
     "category": "绘图",
     "summary": "对选中闭合边界生成关联填充，或调整填充参数",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "h",
+      "hat"
+    ]
   },
   {
     "name": "bhatch",
     "zhName": "边界填充",
     "category": "绘图",
     "summary": "hatch 的别名入口（自动选边界）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "bh",
+      "bha"
+    ]
   },
   {
     "name": "line_h",
     "zhName": "水平线",
     "category": "绘图",
     "summary": "过点绘制水平直线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_v",
     "zhName": "竖直线",
     "category": "绘图",
     "summary": "过点绘制竖直直线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_angle",
     "zhName": "定角线",
     "category": "绘图",
     "summary": "过点按角度与长度绘制直线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_parabola_4p",
     "zhName": "四点抛物线",
     "category": "绘图",
     "summary": "过四点构造抛物线样条",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_through_points",
     "zhName": "过点样条",
     "category": "绘图",
     "summary": "依序通过给定点列构造样条",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_from_polyline",
     "zhName": "折线转样条",
     "category": "绘图",
     "summary": "把折线图元转换为样条",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_explode",
     "zhName": "样条打散",
     "category": "修改",
     "summary": "把样条打散为折线/线段",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "move",
     "zhName": "移动",
     "category": "修改",
     "summary": "平移选中图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "m"
+    ]
   },
   {
     "name": "move_copy",
     "zhName": "复制移动",
     "category": "修改",
     "summary": "移动的复制版：原对象保留",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "rotate",
     "zhName": "旋转",
     "category": "修改",
     "summary": "绕基点旋转选中图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "ro"
+    ]
   },
   {
     "name": "scale",
     "zhName": "缩放",
     "category": "修改",
     "summary": "绕基点缩放选中图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "sc"
+    ]
   },
   {
     "name": "mirror",
     "zhName": "镜像",
     "category": "修改",
     "summary": "沿镜像轴复制/翻转选中图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "mi"
+    ]
   },
   {
     "name": "offset",
     "zhName": "偏移",
     "category": "修改",
     "summary": "按距离偏移直线/圆/弧/折线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "o"
+    ]
   },
   {
     "name": "trim",
     "zhName": "修剪",
     "category": "修改",
     "summary": "以边界修剪图元（无边界 = 全体为界）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "tr"
+    ]
   },
   {
     "name": "break_at",
     "zhName": "打断",
     "category": "修改",
     "summary": "在指定点把图元一分为二",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "divide",
     "zhName": "定数等分",
     "category": "修改",
     "summary": "把图元等分为 n 段",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "measure",
     "zhName": "定距等分",
     "category": "修改",
     "summary": "按间距在图元上放置等分点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "me",
+      "mea"
+    ]
   },
   {
     "name": "lengthen",
     "zhName": "拉长",
     "category": "修改",
     "summary": "按增量/百分比拉长或缩短图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "fillet",
     "zhName": "圆角",
     "category": "修改",
     "summary": "对两图元倒圆角",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "f"
+    ]
   },
   {
     "name": "chamfer",
     "zhName": "倒角",
     "category": "修改",
     "summary": "对两图元倒角（距离-距离 / 距离-角度）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "explode",
     "zhName": "分解",
     "category": "修改",
     "summary": "把块引用/复合图元分解为独立图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "x"
+    ]
   },
   {
     "name": "align",
     "zhName": "对齐",
     "category": "修改",
     "summary": "按源点/目标点对对齐并可选缩放",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "stretch",
     "zhName": "拉伸",
     "category": "修改",
     "summary": "拉伸选中图元的指定部分",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
+  },
+  {
+    "name": "grip",
+    "zhName": "夹点编辑",
+    "category": "修改",
+    "summary": "移动图元的指定控制点（端点/中点/圆心/半径手柄）",
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "join",
     "zhName": "连合",
     "category": "修改",
     "summary": "把同层首尾相接的 Line/Arc 连合为 Polyline",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arrayrect",
     "zhName": "矩形阵列",
     "category": "修改",
     "summary": "选中图元按行列矩形阵列",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arraypolar",
     "zhName": "环形阵列",
     "category": "修改",
     "summary": "选中图元绕中心环形阵列（基点默认捕捉圆心）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arraypath",
     "zhName": "路径阵列",
     "category": "修改",
     "summary": "沿 Polyline/Spline 路径阵列选中图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "matchprop",
     "zhName": "特性匹配",
     "category": "修改",
     "summary": "把源图元的图层/颜色/线宽/线型复制到目标",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "ma",
+      "mat"
+    ]
   },
   {
     "name": "delete",
     "zhName": "删除",
     "category": "修改",
     "summary": "删除指定图元（或当前选择集）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "e"
+    ]
   },
   {
     "name": "undo",
     "zhName": "撤销",
     "category": "修改",
     "summary": "撤销上一步编辑",
-    "shortcut": "Ctrl+Z"
+    "shortcut": "Ctrl+Z",
+    "aliases": []
   },
   {
     "name": "redo",
     "zhName": "重做",
     "category": "修改",
     "summary": "恢复被撤销的编辑",
-    "shortcut": "Ctrl+Y"
+    "shortcut": "Ctrl+Y",
+    "aliases": []
   },
   {
     "name": "clear",
     "zhName": "清空",
     "category": "修改",
     "summary": "清空图中全部图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "list",
     "zhName": "列表",
     "category": "查询",
     "summary": "列出图元的类型/图层/几何信息",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "dist",
     "zhName": "距离",
     "category": "查询",
     "summary": "测量两点距离与角度",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "area",
     "zhName": "面积",
     "category": "查询",
     "summary": "测量封闭图元或多点围成区域面积",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "massprop",
     "zhName": "面域特性",
     "category": "查询",
     "summary": "封闭区域的面积/质心/惯性矩等",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "id",
     "zhName": "点坐标",
     "category": "查询",
     "summary": "显示指定点坐标",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "fieldupdate",
     "zhName": "域更新",
     "category": "查询",
     "summary": "全模型重算 FIELD 域（MText/Table 预热求值，异常回落 ###）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "prop",
     "zhName": "图纸特性",
     "category": "查询",
     "summary": "自定义图纸特性的设置/查询/删除（PROP 域数据源）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "qselect",
     "zhName": "快速选择",
     "category": "查询",
     "summary": "按类型/图层/颜色/线型四维过滤并选中图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "q"
+    ]
   },
   {
     "name": "filter",
     "zhName": "选择过滤器",
     "category": "查询",
     "summary": "创建/应用命名选择过滤器",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "fi",
+      "fli"
+    ]
   },
   {
     "name": "dim",
     "zhName": "尺寸标注",
     "category": "标注",
     "summary": "线性/对齐/基线/连续/角度/半径/直径/引线/坐标标注（GB/T 4458.4-2003）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "dims",
     "zhName": "智能标注",
     "category": "标注",
     "summary": "依据当前选区自动选择标注类型（直线→对齐，圆→直径）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "dimstyle",
     "zhName": "标注样式",
     "category": "标注",
     "summary": "标注样式的创建/切换/应用/删除（一图多标准）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "qdim",
     "zhName": "快速标注",
     "category": "标注",
     "summary": "框选平行线/圆阵列，一次性生成基线或连续标注串（复用 dim 基线/连续引擎）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "tol",
     "zhName": "形位公差",
     "category": "标注",
     "summary": "在指定位置放置形位公差框格",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "tol"
+    ]
   },
   {
     "name": "constraint",
     "zhName": "草图约束",
     "category": "约束",
     "summary": "几何约束的添加/求解/检查/诊断/清理",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "perp",
     "zhName": "垂线生成",
     "category": "约束",
     "summary": "过指定点作直线垂直于指定直线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "tangent2",
     "zhName": "公切线",
     "category": "约束",
     "summary": "求两圆/弧的全部公切线（外+内，0..4 条）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "qconnect",
     "zhName": "象限连接",
     "category": "约束",
     "summary": "从一点连到目标圆/弧最近的象限点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "select_all",
     "zhName": "全部选择",
     "category": "选择",
     "summary": "选中图中全部图元",
-    "shortcut": "Ctrl+A"
+    "shortcut": "Ctrl+A",
+    "aliases": []
   },
   {
     "name": "select_none",
     "zhName": "放弃选择",
     "category": "选择",
     "summary": "清空当前选择集",
-    "shortcut": "Esc"
+    "shortcut": "Esc",
+    "aliases": []
   },
   {
     "name": "invert",
     "zhName": "反选",
     "category": "选择",
     "summary": "选择集取反",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "select_entity",
     "zhName": "选择图元",
     "category": "选择",
     "summary": "把指定 id 加入选择集",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "deselect_entity",
     "zhName": "取消选择图元",
     "category": "选择",
     "summary": "把指定 id 移出选择集",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "select_layer",
     "zhName": "按层选择",
     "category": "选择",
     "summary": "选中指定图层上的全部图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "deselect_layer",
     "zhName": "取消按层选择",
     "category": "选择",
     "summary": "把指定图层图元移出选择集",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "layer",
     "zhName": "图层",
     "category": "图层",
     "summary": "图层的增删改/显隐/锁定/赋层/套用/列表（单一分派命令）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "la",
+      "lay"
+    ]
   },
   {
     "name": "layiso",
     "zhName": "图层隔离",
     "category": "图层",
     "summary": "只保留选中图元所在图层可见",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "layiso"
+    ]
   },
   {
     "name": "layuniso",
     "zhName": "取消隔离",
     "category": "图层",
     "summary": "恢复被隔离图层的显示",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "laymch",
     "zhName": "图层匹配",
     "category": "图层",
     "summary": "把选中图元移到目标图层",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "laym"
+    ]
   },
   {
     "name": "ltscale",
     "zhName": "线型比例",
     "category": "图层",
     "summary": "设置全局线型比例（单一 LTSCALE）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "lts"
+    ]
   },
   {
     "name": "block",
     "zhName": "块",
     "category": "块",
     "summary": "块的创建/插入/重定义/分解/删除/重命名/列表（单一分派命令）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "b"
+    ]
   },
   {
     "name": "insert",
     "zhName": "插入块",
     "category": "块",
     "summary": "把块定义插入为块引用",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "i",
+      "ins"
+    ]
   },
   {
     "name": "attdef",
     "zhName": "属性定义",
     "category": "块",
     "summary": "为块定义追加属性定义（属性块）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "attedit",
     "zhName": "编辑属性",
     "category": "块",
     "summary": "编辑块引用的属性值",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "attlist",
     "zhName": "属性提取",
     "category": "块",
     "summary": "列出块引用属性（无 id = 全部引用）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "dynset",
     "zhName": "动态块参数",
     "category": "块",
     "summary": "设置块引用的动态参数（数值或可见性状态）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "dynlist",
     "zhName": "动态参数列表",
     "category": "块",
     "summary": "列出块定义的动态参数",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "wblock",
     "zhName": "写块",
     "category": "块",
     "summary": "把图元/选择集导出为独立 DXF 文件",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "w",
+      "wbl"
+    ]
   },
   {
     "name": "xref",
     "zhName": "外部参照",
     "category": "块",
     "summary": "外部参照的附加/分离/列表/路径诊断",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "xa",
+      "xr"
+    ]
   },
   {
     "name": "copyclip",
     "zhName": "复制",
     "category": "修改",
     "summary": "把当前选择集写入内部剪贴板（基点 = 包围盒左下角）",
-    "shortcut": "Ctrl+C"
+    "shortcut": "Ctrl+C",
+    "aliases": []
   },
   {
     "name": "copybase",
     "zhName": "带基点复制",
     "category": "修改",
     "summary": "复制但基点由用户指定（AutoCAD COPYBASE 语义）",
-    "shortcut": "Ctrl+Shift+C"
+    "shortcut": "Ctrl+Shift+C",
+    "aliases": []
   },
   {
     "name": "pasteclip",
     "zhName": "粘贴",
     "category": "修改",
     "summary": "把剪贴板内容粘贴为独立图元",
-    "shortcut": "Ctrl+V"
+    "shortcut": "Ctrl+V",
+    "aliases": []
   },
   {
     "name": "pasteblock",
     "zhName": "粘贴为块",
     "category": "修改",
     "summary": "把剪贴板内容整包收为块定义并放置引用",
-    "shortcut": "Ctrl+Shift+V"
+    "shortcut": "Ctrl+Shift+V",
+    "aliases": []
   },
   {
     "name": "plane",
     "zhName": "视图平面",
     "category": "视图",
     "summary": "切换绘图平面",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "zoom",
     "zhName": "缩放",
     "category": "视图",
     "summary": "按倍率缩放视图",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "z"
+    ]
   },
   {
     "name": "grid",
     "zhName": "栅格",
     "category": "视图",
     "summary": "栅格显示开关",
-    "shortcut": "F9"
+    "shortcut": "F9",
+    "aliases": []
   },
   {
     "name": "regen",
     "zhName": "重生成",
     "category": "视图",
     "summary": "重建空间索引并重绘视图",
-    "shortcut": "F5"
+    "shortcut": "F5",
+    "aliases": [
+      "re",
+      "reg"
+    ]
   },
   {
     "name": "layout",
     "zhName": "布局",
     "category": "布局",
     "summary": "布局的增删改/切换/视口比例/冻结（单一分派命令）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "mview",
     "zhName": "建视口",
     "category": "布局",
     "summary": "在当前布局图纸坐标建矩形视口",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "ucs",
     "zhName": "用户坐标系",
     "category": "视图",
     "summary": "UCS 的定义/切换/命名管理（单一分派命令）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "width",
     "zhName": "线宽",
     "category": "样式",
     "summary": "设置后续绘制线宽档位",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "color",
     "zhName": "颜色",
     "category": "样式",
     "summary": "设置后续绘制颜色",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "chain",
     "zhName": "连续绘制",
     "category": "样式",
     "summary": "连续绘制开关（上一图元终点为下一图元起点）",
-    "shortcut": "K"
+    "shortcut": "K",
+    "aliases": []
   },
   {
     "name": "ortho",
     "zhName": "正交",
     "category": "追踪",
     "summary": "正交模式开关",
-    "shortcut": "F8"
+    "shortcut": "F8",
+    "aliases": []
   },
   {
     "name": "snap",
     "zhName": "捕捉",
     "category": "追踪",
     "summary": "捕捉开关或设置步长",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polar",
     "zhName": "极轴追踪",
     "category": "追踪",
     "summary": "极轴追踪开关或设置增量角",
-    "shortcut": "F10"
+    "shortcut": "F10",
+    "aliases": []
   },
   {
     "name": "otrack",
     "zhName": "对象捕捉追踪",
     "category": "追踪",
     "summary": "对象捕捉追踪开关",
-    "shortcut": "F11"
+    "shortcut": "F11",
+    "aliases": []
   },
   {
     "name": "dyn",
     "zhName": "动态输入",
     "category": "追踪",
     "summary": "动态输入开关",
-    "shortcut": "F12"
+    "shortcut": "F12",
+    "aliases": []
   },
   {
     "name": "tk",
     "zhName": "临时追踪点",
     "category": "追踪",
     "summary": "放置临时追踪点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "tkclear",
     "zhName": "清除追踪点",
     "category": "追踪",
     "summary": "清除全部临时追踪点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "pedit",
     "zhName": "多段线编辑",
     "category": "工具",
     "summary": "折线的闭合/线宽/连合/拟合/样条化",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "pe",
+      "ped"
+    ]
   },
   {
     "name": "properties",
     "zhName": "特性",
     "category": "工具",
     "summary": "打开特性面板编辑选中图元",
-    "shortcut": "Ctrl+1"
+    "shortcut": "Ctrl+1",
+    "aliases": [
+      "ch",
+      "pr",
+      "pro"
+    ]
   },
   {
     "name": "purge",
     "zhName": "清理",
     "category": "工具",
     "summary": "清理未引用的图层/块/标注样式",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "pu",
+      "pur"
+    ]
   },
   {
     "name": "overkill",
     "zhName": "删除重复对象",
     "category": "工具",
     "summary": "合并/删除重复或重叠图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "ok",
+      "ove"
+    ]
   },
   {
     "name": "text",
     "zhName": "单行文字",
     "category": "工具",
     "summary": "放置单行文字",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "dt",
+      "dtext",
+      "tx"
+    ]
   },
   {
     "name": "dtext",
     "zhName": "单行文字",
     "category": "工具",
     "summary": "text 的别名入口",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "mtext",
     "zhName": "多行文字",
     "category": "工具",
     "summary": "放置多行文字",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "mt",
+      "t"
+    ]
   },
   {
     "name": "ddedit",
     "zhName": "编辑文字",
     "category": "工具",
     "summary": "修改既有文字内容",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "ed"
+    ]
   },
   {
     "name": "dimedit",
     "zhName": "尺寸驱动",
     "category": "标注",
     "summary": "修改标注数值，几何按关联联动调整，标注/文字/域同步更新",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "linetype",
     "zhName": "线型",
     "category": "工具",
     "summary": "线型的加载/设置/列表",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "lin",
+      "lt"
+    ]
   },
   {
     "name": "dxfout",
     "zhName": "导出 DXF",
     "category": "工具",
     "summary": "把当前图导出为 DXF 文件（可选版本）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "group",
     "zhName": "编组",
     "category": "工具",
     "summary": "编组的创建/加成员/移除/列表/解组",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "g",
+      "grp"
+    ]
   },
   {
     "name": "macrorec",
     "zhName": "录制宏",
     "category": "脚本",
     "summary": "开始录制命令宏",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "macrostop",
     "zhName": "停止录制",
     "category": "脚本",
     "summary": "结束宏录制",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "macrosave",
     "zhName": "保存宏",
     "category": "脚本",
     "summary": "把录制的宏保存为文件",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "macroplay",
     "zhName": "回放宏",
     "category": "脚本",
     "summary": "回放已保存的宏",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "scr",
     "zhName": "运行脚本",
     "category": "脚本",
     "summary": "逐行执行脚本文件中的命令",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "alias",
     "zhName": "别名",
     "category": "工具",
     "summary": "新增/覆盖命令别名（acad.pgp 兼容）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "aliasreload",
     "zhName": "重载别名",
     "category": "工具",
     "summary": "从 .pgp 文件重新加载别名表",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "aliasload",
     "zhName": "加载别名",
     "category": "工具",
     "summary": "从指定 .pgp 文件加载别名",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "aliassave",
     "zhName": "保存别名",
     "category": "工具",
     "summary": "把当前别名表写回 .pgp 文件",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "aliaslist",
     "zhName": "别名列表",
     "category": "工具",
     "summary": "列出当前全部别名",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "cuiload",
     "zhName": "加载 CUIx",
     "category": "工具",
     "summary": "加载界面定制文件（CUIx）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "cuisave",
     "zhName": "保存 CUIx",
     "category": "工具",
     "summary": "保存界面定制文件",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "wslist",
     "zhName": "工作空间列表",
     "category": "工具",
     "summary": "列出可用工作空间",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "wsload",
     "zhName": "加载工作空间",
     "category": "工具",
     "summary": "切换到指定工作空间",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "help",
     "zhName": "帮助",
     "category": "帮助",
     "summary": "命令总表；help <命令> 查看用法/参数/样例",
-    "shortcut": "F1"
+    "shortcut": "F1",
+    "aliases": [
+      "hlp"
+    ]
   },
   {
     "name": "standards",
     "zhName": "标准知识库查询",
     "category": "工具",
     "summary": "查询内嵌的 12 类机械制图国标数据（图幅/比例/字体/线型/粗糙度/公差/形位公差/螺纹/齿轮/轴承/焊缝/CAD 图层），数据源自《机械制图手册（第四版）》",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "stdcheck",
     "zhName": "工程制图合规检查",
     "category": "工具",
     "summary": "依据 7 类 GB/T 规范（线宽粗细比/两线最小间隙/字号下限/粗糙度符号/焊缝符号完整性/幅面留边/图层命名）检查当前图纸，只读诊断，不改图",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "checkcompliance",
     "zhName": "合规检查(AI)",
     "category": "工具",
     "summary": "与 stdcheck 相同的工程制图合规检查，供 AI 助手 checkCompliance 经 runSketchCommand 调用",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_2pt",
     "zhName": "两点直线",
     "category": "绘图",
     "summary": "两点确定一条直线（line 的基础别名入口）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_angle_from_line",
     "zhName": "参考角度线",
     "category": "绘图",
     "summary": "以参考直线为基准按相对角度绘制直线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_bisector",
     "zhName": "角平分线",
     "category": "绘图",
     "summary": "由两条直线生成角平分线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_from_point_to_line",
     "zhName": "点到线垂线",
     "category": "绘图",
     "summary": "从指定点向参考直线作垂线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_orthogonal",
     "zhName": "正交折线",
     "category": "绘图",
     "summary": "按水平/竖直交替方式绘制折线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_orthogonal_from_line",
     "zhName": "参考正交折线",
     "category": "绘图",
     "summary": "以参考直线方向绘制水平/竖直交替折线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_parallel",
     "zhName": "平行线",
     "category": "绘图",
     "summary": "按距离或过点绘制参考线的平行线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_parallel_pt",
     "zhName": "过点平行线",
     "category": "绘图",
     "summary": "过指定点绘制参考线的平行线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_rel_angle",
     "zhName": "相对角度线",
     "category": "绘图",
     "summary": "以当前极轴或参考方向按相对角度绘制直线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_snake",
     "zhName": "折返线",
     "category": "绘图",
     "summary": "按正交折返方式连续绘制线段",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_snake_x",
     "zhName": "横向折返线",
     "category": "绘图",
     "summary": "首段沿 X 方向的正交折返线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_snake_y",
     "zhName": "纵向折返线",
     "category": "绘图",
     "summary": "首段沿 Y 方向的正交折返线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_tangent_pc",
     "zhName": "点圆切线",
     "category": "绘图",
     "summary": "从指定点向圆/圆弧作切线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_tangent_cc",
     "zhName": "圆圆公切线",
     "category": "绘图",
     "summary": "绘制两个圆/圆弧的公切线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "line_tangent_ortho",
     "zhName": "正交切线",
     "category": "绘图",
     "summary": "绘制与坐标轴方向一致的圆/弧切线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_h",
     "zhName": "水平构造线",
     "category": "绘图",
     "summary": "过指定点绘制水平无限长构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_horizontal",
     "zhName": "水平构造线(别名)",
     "category": "绘图",
     "summary": "xline_h 的同义命令",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_v",
     "zhName": "竖直构造线",
     "category": "绘图",
     "summary": "过指定点绘制竖直无限长构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_vertical",
     "zhName": "竖直构造线(别名)",
     "category": "绘图",
     "summary": "xline_v 的同义命令",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_a",
     "zhName": "定角构造线(别名)",
     "category": "绘图",
     "summary": "过指定点按角度绘制构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_angle",
     "zhName": "定角构造线",
     "category": "绘图",
     "summary": "过指定点按角度绘制无限长构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_2pt",
     "zhName": "两点构造线(别名)",
     "category": "绘图",
     "summary": "过两点绘制无限长构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_2points",
     "zhName": "两点构造线",
     "category": "绘图",
     "summary": "过两点绘制无限长构造线（完整写法）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_b",
     "zhName": "角平分构造线(别名)",
     "category": "绘图",
     "summary": "绘制两条直线的角平分构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_bisector",
     "zhName": "角平分构造线",
     "category": "绘图",
     "summary": "绘制两条直线的角平分无限长构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_o",
     "zhName": "平行构造线(别名)",
     "category": "绘图",
     "summary": "绘制与参考线平行的构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "xline_parallel",
     "zhName": "平行构造线",
     "category": "绘图",
     "summary": "绘制与参考线平行的无限长构造线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_3p",
     "zhName": "三点圆弧",
     "category": "绘图",
     "summary": "过起点、中间点、终点绘制圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_cpaa",
     "zhName": "圆心起点角度弧",
     "category": "绘图",
     "summary": "圆心 + 起点 + 夹角绘制圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_cpc",
     "zhName": "圆心起点终点弧",
     "category": "绘图",
     "summary": "圆心 + 起点 + 终点绘制圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_ea_1pt",
     "zhName": "椭圆弧(1点)",
     "category": "绘图",
     "summary": "中心 + 长轴端点 + 过点生成椭圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_ea_axis",
     "zhName": "椭圆弧(轴)",
     "category": "绘图",
     "summary": "中心 + 长轴端点 + 角度点生成椭圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_tan",
     "zhName": "相切延续弧",
     "category": "绘图",
     "summary": "选择与参考图元相切并绘制延续圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_tpa",
     "zhName": "切点起点终点弧",
     "category": "绘图",
     "summary": "以切点、起点、终点构造相切圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_tph",
     "zhName": "起终点弦高弧",
     "category": "绘图",
     "summary": "由起点、终点与弦高绘制圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_tpl",
     "zhName": "切点长度弧",
     "category": "绘图",
     "summary": "以切点和弧长绘制圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "arc_tpr",
     "zhName": "切点半径弧",
     "category": "绘图",
     "summary": "以切点和半径绘制相切圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "rect_chamfer",
     "zhName": "倒角矩形",
     "category": "绘图",
     "summary": "绘制四角倒角的矩形",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "rect_fillet",
     "zhName": "圆角矩形",
     "category": "绘图",
     "summary": "绘制四角圆角的矩形",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "freehand_line",
     "zhName": "手绘线",
     "category": "绘图",
     "summary": "按鼠标轨迹或给定点列生成自由曲线（样条）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_parabola",
     "zhName": "抛物线样条",
     "category": "绘图",
     "summary": "由焦点与准线构造抛物线样条",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_hyperbola",
     "zhName": "双曲线样条",
     "category": "绘图",
     "summary": "由焦点与准线构造双曲线样条",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_parabola_fd",
     "zhName": "焦点准线抛物线",
     "category": "绘图",
     "summary": "按焦点 + 准线直接生成抛物线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_append_pt",
     "zhName": "样条加点",
     "category": "修改",
     "summary": "在既有样条末尾追加控制点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_insert_pts",
     "zhName": "样条插点",
     "category": "修改",
     "summary": "在样条指定位置插入一个或多个控制点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_remove_pts",
     "zhName": "样条删点",
     "category": "修改",
     "summary": "删除样条的指定控制点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "spline_remove_between",
     "zhName": "样条区间删点",
     "category": "修改",
     "summary": "删除样条指定索引区间内的控制点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "ellipse_1pt",
     "zhName": "椭圆(1点)",
     "category": "绘图",
     "summary": "点击中心与椭圆上一点生成椭圆（短轴取长轴一半）",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "ellipse_axis",
     "zhName": "椭圆(轴)",
     "category": "绘图",
     "summary": "中心 + 长轴端点 + 椭圆上一点生成椭圆",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "ellipse_foci",
     "zhName": "椭圆(焦点)",
     "category": "绘图",
     "summary": "两个焦点 + 椭圆上一点生成椭圆",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "ellipse_4p",
     "zhName": "椭圆(4点)",
     "category": "绘图",
     "summary": "由椭圆上四点最小二乘拟合轴对齐椭圆",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "ellipse_c3p",
     "zhName": "椭圆(中心+3点)",
     "category": "绘图",
     "summary": "中心 + 椭圆上三点拟合旋转椭圆",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "ellipse_inscribed",
     "zhName": "椭圆(内切)",
     "category": "绘图",
     "summary": "在选中矩形/多边形内生成内切椭圆",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline",
     "zhName": "多段线",
     "category": "绘图",
     "summary": "连续输入顶点绘制多段线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "pl",
+      "pli"
+    ]
   },
   {
     "name": "polyline_add_node",
     "zhName": "折线加点",
     "category": "修改",
     "summary": "在折线尾部追加节点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline_append_node",
     "zhName": "折线补点",
     "category": "修改",
     "summary": "在折线指定顶点后插入节点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline_delete_node",
     "zhName": "折线删点",
     "category": "修改",
     "summary": "删除折线指定节点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline_delete_between",
     "zhName": "折线区间删点",
     "category": "修改",
     "summary": "删除折线指定索引区间内的节点",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline_trim_segments",
     "zhName": "折线剪段",
     "category": "修改",
     "summary": "按拾取点剪除折线中的指定段",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline_equidistant",
     "zhName": "等距折线",
     "category": "修改",
     "summary": "生成与折线等距的偏移折线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline_from_segments",
     "zhName": "线段合折线",
     "category": "修改",
     "summary": "把多条首尾相接线段合并为折线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline_arcs_to_chords",
     "zhName": "弧转弦",
     "category": "修改",
     "summary": "把折线中的弧段转换为等价弦线",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "polyline_change_segment_type",
     "zhName": "切换段类型",
     "category": "修改",
     "summary": "切换折线中指定段为直线或圆弧",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "select_contour",
     "zhName": "选择轮廓",
     "category": "选择",
     "summary": "沿相连边界选择整条轮廓链",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "toggle_contour",
     "zhName": "切换轮廓选择",
     "category": "选择",
     "summary": "反转一条轮廓链的选择状态",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "select_intersected",
     "zhName": "选择相交图元",
     "category": "选择",
     "summary": "选择与指定对象相交的图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "deselect_intersected",
     "zhName": "取消相交选择",
     "category": "选择",
     "summary": "把与参考对象相交的图元移出选择集",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "toggle_layer",
     "zhName": "切换图层选择",
     "category": "选择",
     "summary": "反转指定图层上全部图元的选择状态",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "duplicate",
     "zhName": "复制副本",
     "category": "修改",
     "summary": "原地复制当前选择集并生成独立图元",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": [
+      "co",
+      "cp"
+    ]
   },
   {
     "name": "copy_dup",
     "zhName": "复制副本(别名)",
     "category": "修改",
     "summary": "duplicate 的兼容命令名",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "revert",
     "zhName": "反向",
     "category": "修改",
     "summary": "反转直线/圆弧/多段线方向",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "revert_direction",
     "zhName": "反向(完整名)",
     "category": "修改",
     "summary": "revert 的完整写法",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "dim_smart",
     "zhName": "智能标注(别名)",
     "category": "标注",
     "summary": "dims 的兼容命令名，按选中对象自动选标注类型",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "hatchedit",
     "zhName": "填充编辑",
     "category": "绘图",
     "summary": "修改既有填充的比例、角度或图案",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "weld",
     "zhName": "焊缝符号",
     "category": "标注",
     "summary": "在指定位置生成 GB/T 324 焊缝符号",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "sheetframe",
     "zhName": "标准图框",
     "category": "布局",
     "summary": "按幅面重新生成 GB/T 14689 图框与标题栏",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "macroshow",
     "zhName": "查看宏",
     "category": "脚本",
     "summary": "显示当前录制的命令缓冲",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "tbnew",
     "zhName": "新建工具条",
     "category": "工具",
     "summary": "新建用户工具条",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "tbadd",
     "zhName": "工具条加项",
     "category": "工具",
     "summary": "向用户工具条添加命令按钮",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "tbrm",
     "zhName": "工具条删项",
     "category": "工具",
     "summary": "按序号删除用户工具条中的按钮",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "tbdel",
     "zhName": "删除工具条",
     "category": "工具",
     "summary": "删除用户工具条",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "wsnew",
     "zhName": "新建工作空间",
     "category": "工具",
     "summary": "创建并切换到新工作空间",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   },
   {
     "name": "wsdel",
     "zhName": "删除工作空间",
     "category": "工具",
     "summary": "删除指定工作空间",
-    "shortcut": ""
+    "shortcut": "",
+    "aliases": []
   }
 ]

@@ -3,16 +3,9 @@ import { mountApp } from '../src/ui';
 import { ApiClient } from '../src/api';
 import { AppStore } from '../src/state';
 import type { WebGLRenderer } from '../src/webgl';
-import type { PendingChange } from '../src/state';
+import { createStubRenderer } from './fakeGL';
 
-const stubRenderer: WebGLRenderer = {
-  init: () => true,
-  setGeometry: () => undefined,
-  setLayers: (_layers: PendingChange[]) => undefined,
-  setPreview: () => undefined,
-  setPresence: () => undefined,
-  highlightLayer: () => undefined,
-} as unknown as WebGLRenderer;
+const stubRenderer: WebGLRenderer = createStubRenderer();
 
 describe('P9-08 UI permission gating and history/audit panels', () => {
   beforeEach(() => {
