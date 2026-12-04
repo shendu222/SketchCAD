@@ -181,7 +181,70 @@ bool DrawingDb::ensureSchema() {
             "  created_at %4 NOT NULL"
             ")").arg(idCol, nameType, jsonType, tsType);
 
+    // ── 新增：users 表（仅 MySQL）──────────────────────────────────────
+    // 存储应用级账号：userId、username（唯一）、password（明文，演示用）与 role。
+    // 如表已存在 CREATE TABLE IF NOT EXISTS 不会重建，不会破坏既有数据。
+    QString usersSql;
+    if (driver_ == QStringLiteral("QSQLITE")) {
+        usersSql = QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS users ("
+            "  userId VARCHAR(64) NOT NULL PRIMARY KEY,"
+            "  username VARCHAR(64) NOT NULL UNIQUE,"
+            "  password VARCHAR(128) NOT NULL,"
+            "  role VARCHAR(20) NOT NULL DEFAULT 'viewer',"
+            "  createdAt TEXT NOT NULL DEFAULT '1970-01-01 00:00:00'"
+            ")");
+    } else {
+        // MySQL 语法
+        usersSql = QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS users ("
+            "  userId VARCHAR(64) NOT NULL PRIMARY KEY,"
+            "  username VARCHAR(64) NOT NULL UNIQUE,"
+            "  password VARCHAR(128) NOT NULL,"
+            "  role VARCHAR(20) NOT NULL DEFAULT 'viewer',"
+            "  createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+            ")");
+    }
     QSqlQuery q(db_);
+    if (!q.exec(usersSql)) {
+        lastError_ = q.lastError().text();
+        db_.close();
+        return false;
+    }
+    // ──────────────────────────────────────────────────────────────────
+
+    // ── 新增：协同会话表（仅 MySQL）──────────────────────────────────────
+    // 存储会话元数据：sessionId, drawingId, mainClientId, mainUserId, status, updatedAt
+    QString sessionsSql;
+    if (driver_ == QStringLiteral("QSQLITE")) {
+        sessionsSql = QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS collab_sessions ("
+            "  sessionId VARCHAR(128) NOT NULL PRIMARY KEY,"
+            "  drawingId VARCHAR(128) NOT NULL,"
+            "  mainClientId VARCHAR(128) NOT NULL,"
+            "  mainUserId VARCHAR(128) NOT NULL,"
+            "  status VARCHAR(32) NOT NULL DEFAULT 'active',"
+            "  updatedAt TEXT NOT NULL DEFAULT '1970-01-01 00:00:00'"
+            ")");
+    } else {
+        sessionsSql = QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS collab_sessions ("
+            "  sessionId VARCHAR(128) NOT NULL PRIMARY KEY,"
+            "  drawingId VARCHAR(128) NOT NULL,"
+            "  mainClientId VARCHAR(128) NOT NULL,"
+            "  mainUserId VARCHAR(128) NOT NULL,"
+            "  status VARCHAR(32) NOT NULL DEFAULT 'active',"
+            "  updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"
+            ")");
+    }
+    QSqlQuery q2(db_);
+    if (!q2.exec(sessionsSql)) {
+        lastError_ = q2.lastError().text();
+        db_.close();
+        return false;
+    }
+    // ──────────────────────────────────────────────────────────────────
+
     if (!q.exec(drawsSql)) {
         lastError_ = q.lastError().text();
         db_.close();
@@ -200,6 +263,46 @@ bool DrawingDb::ensureSchema() {
         migrateNameColumnToText(q, QStringLiteral("drawings"),  nameType);
         migrateNameColumnToText(q, QStringLiteral("templates"), nameType);
     }
+
+    // ── 新增：若 users 表为空，插入默认测试用户（userId/username/password/role） ────────
+    QSqlQuery checkQ(db_);
+    checkQ.exec(QStringLiteral("SELECT COUNT(*) FROM users"));
+    checkQ.next();
+    int cnt = checkQ.value(0).toInt();
+    if (cnt == 0) {
+        QString defaultUserId, defaultUsername, defaultPassword, defaultRole, createdAt;
+        if (driver_ == QStringLiteral("QSQLITE")) {
+            defaultUserId   = QStringLiteral("u-default");
+            defaultUsername = QStringLiteral("default");
+            defaultPassword = QStringLiteral("123456");
+            defaultRole     = QStringLiteral("viewer");
+            createdAt       = QStringLiteral("1970-01-01 00:00:00");
+        } else {
+            defaultUserId   = QStringLiteral("u-sketchcad");
+            defaultUsername = QStringLiteral("sketchcad_user");
+            defaultPassword = QStringLiteral("123456");
+            defaultRole     = QStringLiteral("viewer");
+            createdAt       = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        }
+        QString insSql = QStringLiteral(
+            "INSERT INTO users (userId, username, password, role, createdAt) "
+            "VALUES (?, ?, ?, ?, ?)");
+        QSqlQuery insQ(db_);
+        insQ.prepare(insSql);
+        insQ.addBindValue(defaultUserId);
+        insQ.addBindValue(defaultUsername);
+        insQ.addBindValue(defaultPassword);
+        insQ.addBindValue(defaultRole);
+        insQ.addBindValue(createdAt);
+        if (insQ.exec()) {
+            qWarning() << "[DrawingDb] 已自动插入默认 users 记录";
+        } else {
+            lastError_ = insQ.lastError().text();
+            qWarning() << "[DrawingDb] 插入默认 users 失败:" << lastError_;
+        }
+    }
+    // ────────────────────────────────────────────────────────────────────
+
     return true;
 }
 

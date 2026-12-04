@@ -3,8 +3,12 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QStringList>
 #include <vector>
+
+#include "../src/core/DrawingDb.h"
+#include "MySQLClient.h"
 
 #ifndef SKETCHCAD_BACKEND_VERSION
 #define SKETCHCAD_BACKEND_VERSION "1.0.0"
@@ -54,8 +58,13 @@ QJsonObject collabResultObject(const CollabResult& result) {
 
 BackendServices::BackendServices()
     : commands_(QStringLiteral(SKETCHCAD_BACKEND_CATALOG_PATH), coreAdapter_),
-      ai_(commands_, aiProvider_),
-      collab_(repository_) {}
+      ai_(commands_, aiProvider_) {
+    // M11：默认内存仓库；initDatabase() 按配置可切换到 MySQL 仓库。
+    memoryRepository_ = std::make_unique<sketchcad::server::InMemoryCollabRepository>();
+    activeRepository_ = memoryRepository_.get();
+    collabOwned_ = std::make_unique<sketchcad::server::CollabServerService>(*activeRepository_);
+    collab_ = collabOwned_.get();
+}
 
 bool BackendServices::initialize(QString* error) {
     // 核心 CommandCatalog 与网关命令目录必须同源；后端统一从编译期路径读取。
@@ -83,8 +92,8 @@ bool BackendServices::initialize(QString* error) {
     seed.geometryJson = R"({"elements":[]})";
     seed.contentHash = "hash-7";
     seed.createdBy = "seed";
-    repository_.insertFormalVersion(seed);
-    repository_.updateDrawingCurrentRevision("drawing-1", 7, "hash-7");
+    activeRepository_->insertFormalVersion(seed);
+    activeRepository_->updateDrawingCurrentRevision("drawing-1", 7, "hash-7");
     return true;
 }
 
@@ -110,10 +119,10 @@ QJsonObject BackendServices::forbidden(const QString& action) const {
 
 bool BackendServices::isMainClientFor(const QString& token, const QString& sessionId,
                                       const QString& clientId) {
-    const UserContext user = auth_.authenticateToken(token);
+    const UserContext user = authenticate(token);
     if (!user.valid) return false;
     CollabSessionInfo session;
-    if (!repository_.getSessionInfo(sessionId.toStdString(), session)) return false;
+    if (!ensureSession(sessionId, session)) return false;
     return !clientId.isEmpty() &&
            clientId.toStdString() == session.mainClient.clientId &&
            user.userId.toStdString() == session.mainClient.userId;
@@ -127,11 +136,12 @@ QJsonObject BackendServices::health() const {
     object.insert("commandCount", commands_.commandNames().size());
     object.insert("stdpartVersion", stdpart_.version());
     object.insert("stdpartCategoryCount", stdpart_.categoryCount());
+    object.insert("repositoryKind", repositoryKind_);
     return object;
 }
 
 QJsonObject BackendServices::requireUser(const QString& token) const {
-    const UserContext user = auth_.authenticateToken(token);
+    const UserContext user = authenticate(token);
     if (!user.valid) {
         return errorObject(401, "UNAUTHORIZED");
     }
@@ -146,7 +156,15 @@ QJsonObject BackendServices::requireUser(const QString& token) const {
 
 QJsonObject BackendServices::login(const QString& username,
                                    const QString& password) const {
-    const UserContext user = auth_.login(username, password);
+    // 先尝试本地 JSON 用户（test_users.json 回退）
+    UserContext user = auth_.login(username, password);
+    if (!user.valid) {
+        // 未命中 JSON 用户 → 尝试 MySQL users 表校验
+        const UserContext mysqlUser = loginFromMySQL(username, password);
+        if (mysqlUser.valid) {
+            user = mysqlUser;
+        }
+    }
     if (!user.valid) {
         return errorObject(401, "INVALID_CREDENTIALS");
     }
@@ -156,6 +174,174 @@ QJsonObject BackendServices::login(const QString& username,
     object.insert("userId", user.userId);
     object.insert("role", user.role);
     return object;
+}
+
+UserContext BackendServices::loginFromMySQL(const QString& username, const QString& password) const {
+    UserContext result;
+    MySQLClient& mysql = MySQLClient::instance();
+    if (!mysql.isConnected()) {
+        return result;
+    }
+    const QString sql = QStringLiteral(
+        "SELECT userId, role FROM users WHERE username='%1' AND password='%2'")
+        .arg(mysql.escape(username), mysql.escape(password));
+    const QVector<QStringList> rows = mysql.query(sql);
+    if (!rows.isEmpty()) {
+        result.valid = true;
+        result.userId = rows.first().value(0);
+        result.username = username;
+        result.role = rows.first().value(1);
+        // 与 JSON 用户一致：MySQL 用户使用 username 作为 token（HTTP 层以 token 反查）
+        result.token = username;
+    }
+    return result;
+}
+
+UserContext BackendServices::authenticate(const QString& token) const {
+    // 1) JSON 测试用户（既有路径）——注意此处必须是 auth_.authenticateToken，
+    //    调 authenticate() 会造成无限递归（栈溢出崩溃）。
+    UserContext user = auth_.authenticateToken(token);
+    if (user.valid) return user;
+    // 2) MySQL 通道：loginFromMySQL 生成 token = username，按 username 回源
+    MySQLClient& mysql = MySQLClient::instance();
+    if (!mysql.isConnected() || token.isEmpty()) return UserContext{};
+    const QVector<QStringList> rows = mysql.query(QStringLiteral(
+        "SELECT userId, username, role FROM users WHERE username='%1'")
+        .arg(mysql.escape(token)));
+    if (rows.isEmpty()) return UserContext{};
+    UserContext restored;
+    restored.valid = true;
+    restored.userId = rows.first().value(0);
+    restored.username = rows.first().value(1);
+    restored.role = rows.first().value(2);
+    restored.token = token;
+    return restored;
+}
+
+void BackendServices::initDatabase() {
+    // 1) DrawingDb（QSqlDatabase 路径）：读取 ~/SketchCAD/db_config.json 并连接，
+    //    供图档/模板存档使用。QMYSQL 插件缺失时 connect() 失败并静默降级。
+    SketchCAD::DrawingDb* db = SketchCAD::DrawingDb::instance();
+    if (!db->loadConfigFromFile()) {
+        qInfo() << "[INFO] db config absent/invalid, default SQLite:"
+                << SketchCAD::DrawingDb::defaultDbPath();
+    }
+    if (db->connect()) {
+        qInfo() << "[INFO] drawing db connected:" << db->driver() << db->dbName() << db->dbPath();
+    } else {
+        qWarning() << "[WARN] drawing db connect failed (degrade to file storage):"
+                   << db->lastError();
+    }
+
+    // 2) MySQL 认证/会话通道（MySQLClient：运行时加载 libmysql.dll，
+    //    不依赖 QMYSQL 插件）。配置为 QMYSQL 时启用，建表 + 种子用户。
+    if (db->driver() != QStringLiteral("QMYSQL")) {
+        return;
+    }
+    MySQLClient& mysql = MySQLClient::instance();
+    QString err;
+    if (!mysql.open(db->host(), db->port(), db->dbName(), db->user(), db->pass(), &err)) {
+        qWarning() << "[WARN] mysql auth channel unavailable (degrade to JSON users):" << err;
+        return;
+    }
+    qInfo() << "[INFO] mysql auth channel connected:"
+            << db->host() << db->port() << db->dbName();
+
+    // M11：按环境变量 SKETCHCAD_COLLAB_REPOSITORY=mysql 选择 MySQL 仓库。
+    // 未显式选择或切换失败 → 保持内存仓库（既有行为不变，测试不受影响）。
+    const QByteArray repoChoice = qgetenv("SKETCHCAD_COLLAB_REPOSITORY");
+    if (repoChoice == "mysql") {
+        mysqlRepository_ = std::make_unique<sketchcad::server::MySQLCollabRepository>();
+        QString schemaError;
+        if (!mysqlRepository_->ensureSchema(&schemaError)) {
+            qWarning() << "[WARN] mysql collab repository schema failed (stay memory):" << schemaError;
+        } else {
+            activeRepository_ = mysqlRepository_.get();
+            collabOwned_ = std::make_unique<sketchcad::server::CollabServerService>(*activeRepository_);
+    collab_ = collabOwned_.get();
+            repositoryKind_ = QStringLiteral("mysql");
+            // 迁移后的 drawing-1 若尚无正式版本，补种 seed（不覆盖历史版本）。
+            sketchcad::server::FormalVersion seed;
+            if (!activeRepository_->getLatestFormalVersion("drawing-1", seed)) {
+                seed.drawingId = "drawing-1";
+                seed.revision = 7;
+                seed.geometryJson = R"({"elements":[]})";
+                seed.contentHash = "hash-7";
+                seed.createdBy = "seed";
+                activeRepository_->insertFormalVersion(seed);
+                activeRepository_->updateDrawingCurrentRevision("drawing-1", 7, "hash-7");
+            }
+            qInfo() << "[INFO] collab repository switched to MySQL (immutable history enabled)";
+        }
+    }
+
+    // 建表（users / collab_sessions）
+    mysql.exec(QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS users ("
+        "userId VARCHAR(64) NOT NULL PRIMARY KEY,"
+        "username VARCHAR(64) NOT NULL UNIQUE,"
+        "password VARCHAR(128) NOT NULL,"
+        "role VARCHAR(20) NOT NULL DEFAULT 'viewer',"
+        "createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"));
+    mysql.exec(QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS collab_sessions ("
+        "sessionId VARCHAR(128) NOT NULL PRIMARY KEY,"
+        "drawingId VARCHAR(128) NOT NULL,"
+        "mainClientId VARCHAR(128) NOT NULL,"
+        "mainUserId VARCHAR(128) NOT NULL,"
+        "status VARCHAR(32) NOT NULL DEFAULT 'active',"
+        "updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"
+        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"));
+
+    // users 表为空时种子三端测试账号（与 JSON 测试用户同凭据，行为一致）
+    const QString count = mysql.queryScalar(QStringLiteral("SELECT COUNT(*) FROM users"));
+    if (count == QStringLiteral("0")) {
+        mysql.exec(QStringLiteral(
+            "INSERT INTO users (userId, username, password, role) VALUES "
+            "('u-admin','admin','test-admin','admin'),"
+            "('u-editor','editor','test-editor','editor'),"
+            "('u-viewer','viewer','test-viewer','viewer'),"
+            "('u-sketchcad','sketchcad_user','123456','viewer')"));
+        qInfo() << "[INFO] seeded default users into MySQL users table";
+    }
+}
+
+bool BackendServices::ensureSession(const QString& sessionId,
+                                    CollabSessionInfo& outSession) {
+    // 1) 内存优先
+    if (activeRepository_->getSessionInfo(sessionId.toStdString(), outSession)) {
+        return true;
+    }
+    // 2) 内存未命中 → MySQL collab_sessions 回源（后端重启恢复 / 跨端共享）
+    MySQLClient& mysql = MySQLClient::instance();
+    if (!mysql.isConnected()) {
+        return false;
+    }
+    const QVector<QStringList> rows = mysql.query(QStringLiteral(
+        "SELECT sessionId, drawingId, mainClientId, mainUserId FROM collab_sessions "
+        "WHERE sessionId='%1'").arg(mysql.escape(sessionId)));
+    if (rows.isEmpty()) {
+        return false;
+    }
+    CollabSessionInfo session;
+    session.sessionId = rows.first().value(0).toStdString();
+    session.drawingId = rows.first().value(1).toStdString();
+    session.mainClient.clientId = rows.first().value(2).toStdString();
+    session.mainClient.userId = rows.first().value(3).toStdString();
+    session.mainClient.grantedAt = "mysql-restored";
+    // 版本信息以内存正式版本表的最新记录为准（collab_sessions 不含 revision 序列）
+    FormalVersion latest;
+    if (activeRepository_->getLatestFormalVersion(session.drawingId, latest)) {
+        session.version.drawingId = latest.drawingId;
+        session.version.revision = latest.revision;
+        session.version.contentHash = latest.contentHash;
+    }
+    session.role = sketchcad::collab::SessionRole::Editor;
+    // 回填内存，后续请求直接命中
+    activeRepository_->upsertSessionInfo(session);
+    outSession = session;
+    return true;
 }
 
 QJsonObject BackendServices::listCommands(const QString& token) const {
@@ -180,7 +366,7 @@ QJsonObject BackendServices::executeCommand(const QString& token,
                                             bool confirmed) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "execute", false)) {
+    if (!PermissionService::can(authenticate(token), "execute", false)) {
         return forbidden("execute");
     }
 
@@ -237,7 +423,7 @@ QJsonObject BackendServices::aiComplete(const QString& token,
                                         bool resolveOnly) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "execute", false)) {
+    if (!PermissionService::can(authenticate(token), "execute", false)) {
         return forbidden("execute");
     }
 
@@ -273,7 +459,7 @@ QJsonObject BackendServices::saveDocument(const QString& token,
                                           const QString& contentHash) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "save", false)) {
+    if (!PermissionService::can(authenticate(token), "save", false)) {
         return forbidden("save");
     }
 
@@ -284,10 +470,20 @@ QJsonObject BackendServices::saveDocument(const QString& token,
     version.contentHash = contentHash.toStdString();
     version.createdBy = user.value("userId").toString().toStdString();
 
-    if (!repository_.insertFormalVersion(version) ||
-        !repository_.updateDrawingCurrentRevision(version.drawingId, revision,
+    if (!activeRepository_->insertFormalVersion(version) ||
+        !activeRepository_->updateDrawingCurrentRevision(version.drawingId, revision,
                                                    version.contentHash)) {
         return errorObject(409, "VERSION_CONFLICT");
+    }
+
+    // M10：正式版本变更广播（无会话归属，广播给所有 SSE 客户端）
+    {
+        QJsonObject payload;
+        payload.insert(QStringLiteral("drawingId"), drawingId);
+        payload.insert(QStringLiteral("revision"), revision);
+        payload.insert(QStringLiteral("contentHash"), contentHash);
+        payload.insert(QStringLiteral("createdBy"), user.value(QStringLiteral("userId")));
+        events_.publish(QString(), CollabEventBus::Version, payload);
     }
 
     QJsonObject object;
@@ -305,7 +501,7 @@ QJsonObject BackendServices::getVersion(const QString& token,
     if (!user.value("valid").toBool()) return user;
 
     FormalVersion version;
-    if (!repository_.getFormalVersion(drawingId.toStdString(), revision, version)) {
+    if (!activeRepository_->getFormalVersion(drawingId.toStdString(), revision, version)) {
         return errorObject(404, "VERSION_NOT_FOUND");
     }
     QJsonObject object;
@@ -325,12 +521,12 @@ QJsonObject BackendServices::createSession(const QString& token,
                                            const QString& mainUserId) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "session", false)) {
+    if (!PermissionService::can(authenticate(token), "session", false)) {
         return forbidden("session");
     }
 
     FormalVersion current;
-    if (!repository_.getLatestFormalVersion(drawingId.toStdString(), current)) {
+    if (!activeRepository_->getLatestFormalVersion(drawingId.toStdString(), current)) {
         return errorObject(404, "DRAWING_NOT_FOUND");
     }
 
@@ -345,9 +541,22 @@ QJsonObject BackendServices::createSession(const QString& token,
     session.mainClient.userId = mainUserId.toStdString();
     session.mainClient.grantedAt = "server-generated";
 
-    if (!repository_.upsertSessionInfo(session)) {
+    if (!activeRepository_->upsertSessionInfo(session)) {
         return errorObject(400, "INVALID_SESSION");
     }
+
+    // ── MySQL 持久化同步：会话创建后将关键信息写入 collab_sessions 表 ──
+    MySQLClient& mysql = MySQLClient::instance();
+    if (mysql.isConnected()) {
+        mysql.exec(QStringLiteral(
+            "INSERT INTO collab_sessions (sessionId, drawingId, mainClientId, mainUserId, status) "
+            "VALUES ('%1','%2','%3','%4','active') "
+            "ON DUPLICATE KEY UPDATE drawingId=VALUES(drawingId), "
+            "mainClientId=VALUES(mainClientId), mainUserId=VALUES(mainUserId), status=VALUES(status)")
+            .arg(mysql.escape(sessionId), mysql.escape(drawingId),
+                 mysql.escape(mainClientId), mysql.escape(mainUserId)));
+    }
+    // ────────────────────────────────────────────────────────────────────────
 
     QJsonObject object;
     object.insert("status", "ok");
@@ -364,12 +573,12 @@ QJsonObject BackendServices::submitChange(const QString& token,
                                           const QJsonObject& change) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "submit", false)) {
+    if (!PermissionService::can(authenticate(token), "submit", false)) {
         return forbidden("submit");
     }
 
     CollabSessionInfo session;
-    if (!repository_.getSessionInfo(sessionId.toStdString(), session)) {
+    if (!ensureSession(sessionId, session)) {
         return errorObject(404, "SESSION_NOT_FOUND");
     }
 
@@ -401,9 +610,19 @@ QJsonObject BackendServices::submitChange(const QString& token,
     record.expectedRevision = static_cast<int64_t>(intValue(change, "expectedRevision"));
 
     std::string outChangeId;
-    const CollabResult result = collab_.submitChange(session, identity, record, outChangeId);
+    const CollabResult result = collab_->submitChange(session, identity, record, outChangeId);
     QJsonObject object = collabResultObject(result);
     object.insert("changeId", QString::fromStdString(outChangeId));
+    if (result.ok()) {
+        // M10：待确认提交广播——B 端无需等 1200ms 轮询即可看到图层。
+        QJsonObject payload;
+        payload.insert(QStringLiteral("changeId"), object.value(QStringLiteral("changeId")));
+        payload.insert(QStringLiteral("authorUserId"), user.value(QStringLiteral("userId")));
+        payload.insert(QStringLiteral("authorClientId"), stringValue(change, QStringLiteral("clientId")));
+        payload.insert(QStringLiteral("layerId"), stringValue(change, QStringLiteral("layerId")));
+        payload.insert(QStringLiteral("expectedRevision"), intValue(change, QStringLiteral("expectedRevision")));
+        events_.publish(sessionId, CollabEventBus::Pending, payload);
+    }
     return object;
 }
 
@@ -413,7 +632,7 @@ QJsonObject BackendServices::confirmChange(const QString& token,
                                            const QString& clientId) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    const UserContext context = auth_.authenticateToken(token);
+    const UserContext context = authenticate(token);
     const bool isMain = isMainClientFor(token, sessionId, clientId);
     const bool adminOverride =
         !isMain && PermissionService::globalRole(context) == AccessRole::Admin;
@@ -422,7 +641,7 @@ QJsonObject BackendServices::confirmChange(const QString& token,
     }
 
     CollabSessionInfo session;
-    if (!repository_.getSessionInfo(sessionId.toStdString(), session)) {
+    if (!ensureSession(sessionId, session)) {
         return errorObject(404, "SESSION_NOT_FOUND");
     }
 
@@ -432,15 +651,28 @@ QJsonObject BackendServices::confirmChange(const QString& token,
     reviewer.grantedAt = session.mainClient.grantedAt;
 
     QJsonObject result = collabResultObject(
-        collab_.confirmChange(session, changeId.toStdString(), reviewer, adminOverride));
+        collab_->confirmChange(session, changeId.toStdString(), reviewer, adminOverride));
     if (result.value("status").toString() == "ok") {
+        int64_t newRevision = session.version.revision + 1;
         FormalVersion latest;
-        if (repository_.getLatestFormalVersion(session.drawingId, latest)) {
+        if (activeRepository_->getLatestFormalVersion(session.drawingId, latest)) {
+            newRevision = latest.revision;   // 权威：confirm 已推进的正式版本
             CollabSessionInfo updated = session;
             updated.version.revision = latest.revision;
             updated.version.contentHash = latest.contentHash;
-            repository_.upsertSessionInfo(updated);
+            activeRepository_->upsertSessionInfo(updated);
         }
+        // M10：确认 + 正式版本变更广播；三端可即时追平 revision。
+        QJsonObject confirmPayload;
+        confirmPayload.insert(QStringLiteral("changeId"), changeId);
+        confirmPayload.insert(QStringLiteral("reviewerUserId"), user.value(QStringLiteral("userId")));
+        confirmPayload.insert(QStringLiteral("revision"), static_cast<int>(newRevision));
+        events_.publish(sessionId, CollabEventBus::Confirm, confirmPayload);
+        QJsonObject versionPayload;
+        versionPayload.insert(QStringLiteral("drawingId"),
+                              QString::fromStdString(session.drawingId));
+        versionPayload.insert(QStringLiteral("revision"), static_cast<int>(newRevision));
+        events_.publish(sessionId, CollabEventBus::Version, versionPayload);
     }
     return result;
 }
@@ -451,7 +683,7 @@ QJsonObject BackendServices::rejectChange(const QString& token,
                                           const QString& clientId) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    const UserContext context = auth_.authenticateToken(token);
+    const UserContext context = authenticate(token);
     const bool isMain = isMainClientFor(token, sessionId, clientId);
     const bool adminOverride =
         !isMain && PermissionService::globalRole(context) == AccessRole::Admin;
@@ -460,7 +692,7 @@ QJsonObject BackendServices::rejectChange(const QString& token,
     }
 
     CollabSessionInfo session;
-    if (!repository_.getSessionInfo(sessionId.toStdString(), session)) {
+    if (!ensureSession(sessionId, session)) {
         return errorObject(404, "SESSION_NOT_FOUND");
     }
 
@@ -469,8 +701,15 @@ QJsonObject BackendServices::rejectChange(const QString& token,
     reviewer.clientId = clientId.toStdString();
     reviewer.grantedAt = session.mainClient.grantedAt;
 
-    return collabResultObject(
-        collab_.rejectChange(session, changeId.toStdString(), reviewer, adminOverride));
+    QJsonObject result = collabResultObject(
+        collab_->rejectChange(session, changeId.toStdString(), reviewer, adminOverride));
+    if (result.value(QStringLiteral("status")).toString() == QStringLiteral("ok")) {
+        QJsonObject payload;
+        payload.insert(QStringLiteral("changeId"), changeId);
+        payload.insert(QStringLiteral("reviewerUserId"), user.value(QStringLiteral("userId")));
+        events_.publish(sessionId, CollabEventBus::Reject, payload);
+    }
+    return result;
 }
 
 QJsonObject BackendServices::getSession(const QString& token,
@@ -479,14 +718,22 @@ QJsonObject BackendServices::getSession(const QString& token,
     if (!user.value("valid").toBool()) return user;
 
     CollabSessionInfo session;
-    if (!repository_.getSessionInfo(sessionId.toStdString(), session)) {
+    if (!ensureSession(sessionId, session)) {
         return errorObject(404, "SESSION_NOT_FOUND");
+    }
+    // M10：revision 以仓库正式版本为权威——saveDocument 直接推进正式版本时，
+    // session.version 缓存不更新，若在此返回缓存会让客户端重新追平到旧 revision，
+    // 进而用过期 expectedRevision 提交而误报 Conflict。
+    int64_t authoritativeRevision = session.version.revision;
+    FormalVersion latest;
+    if (activeRepository_->getLatestFormalVersion(session.drawingId, latest)) {
+        authoritativeRevision = latest.revision;
     }
     QJsonObject object;
     object.insert("status", "ok");
     object.insert("sessionId", QString::fromStdString(session.sessionId));
     object.insert("drawingId", QString::fromStdString(session.drawingId));
-    object.insert("revision", static_cast<int>(session.version.revision));
+    object.insert("revision", static_cast<int>(authoritativeRevision));
     object.insert("mainClientId", QString::fromStdString(session.mainClient.clientId));
     object.insert("mainUserId", QString::fromStdString(session.mainClient.userId));
     return object;
@@ -498,7 +745,7 @@ QJsonObject BackendServices::listPendingChanges(const QString& token,
     if (!user.value("valid").toBool()) return user;
 
     std::vector<PendingChangeRecord> changes;
-    if (!repository_.listPendingChanges(sessionId.toStdString(), changes)) {
+    if (!activeRepository_->listPendingChanges(sessionId.toStdString(), changes)) {
         return errorObject(404, "SESSION_NOT_FOUND");
     }
 
@@ -530,7 +777,7 @@ QJsonObject BackendServices::transferMainClient(const QString& token,
                                                 const QJsonObject& request) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    const UserContext context = auth_.authenticateToken(token);
+    const UserContext context = authenticate(token);
     const QString callerClientId = stringValue(request, "clientId");
     const bool isMain = isMainClientFor(token, sessionId, callerClientId);
     const bool adminOverride =
@@ -540,7 +787,7 @@ QJsonObject BackendServices::transferMainClient(const QString& token,
     }
 
     CollabSessionInfo session;
-    if (!repository_.getSessionInfo(sessionId.toStdString(), session)) {
+    if (!ensureSession(sessionId, session)) {
         return errorObject(404, "SESSION_NOT_FOUND");
     }
 
@@ -554,8 +801,19 @@ QJsonObject BackendServices::transferMainClient(const QString& token,
     next.clientId = stringValue(request, "newClientId").toStdString();
     next.grantedAt = "server-generated";
 
-    return collabResultObject(
-        collab_.transferMainClient(session, reviewer, next, adminOverride));
+    QJsonObject result = collabResultObject(
+        collab_->transferMainClient(session, reviewer, next, adminOverride));
+    if (result.value(QStringLiteral("status")).toString() == QStringLiteral("ok")) {
+        QJsonObject payload;
+        payload.insert(QStringLiteral("sessionId"), sessionId);
+        payload.insert(QStringLiteral("mainClientId"),
+                       QString::fromStdString(next.clientId));
+        payload.insert(QStringLiteral("mainUserId"), QString::fromStdString(next.userId));
+        payload.insert(QStringLiteral("previousClientId"),
+                       QString::fromStdString(reviewer.clientId));
+        events_.publish(sessionId, CollabEventBus::Transfer, payload);
+    }
+    return result;
 }
 
 QJsonObject BackendServices::queryAudit(const QString& token,
@@ -567,13 +825,13 @@ QJsonObject BackendServices::exportVersion(const QString& token,
                                            const QJsonObject& request) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "export", false)) {
+    if (!PermissionService::can(authenticate(token), "export", false)) {
         return forbidden("export");
     }
 
     CollabSessionInfo session;
     const std::string sessionId = stringValue(request, "sessionId").toStdString();
-    if (!repository_.getSessionInfo(sessionId, session)) {
+    if (!ensureSession(QString::fromStdString(sessionId), session)) {
         return errorObject(404, "SESSION_NOT_FOUND");
     }
 
@@ -585,12 +843,21 @@ QJsonObject BackendServices::exportVersion(const QString& token,
     exportRequest.requestedBy = user.value("userId").toString().toStdString();
 
     ExportRecord record;
-    const CollabResult result = collab_.exportFormalVersion(session, exportRequest, record);
+    const CollabResult result = collab_->exportFormalVersion(session, exportRequest, record);
     QJsonObject object = collabResultObject(result);
     if (result.ok()) {
         object.insert("exportId", QString::fromStdString(record.exportId));
         object.insert("revision", static_cast<int>(record.revision));
         object.insert("contentHash", QString::fromStdString(record.contentHash));
+        object.insert("source", QString::fromStdString(record.source));
+        object.insert("exportedAt", QString::fromStdString(record.exportedAt));
+        object.insert("requestedBy", QString::fromStdString(record.requestedBy));
+        QJsonObject payload;
+        payload.insert(QStringLiteral("exportId"), object.value(QStringLiteral("exportId")));
+        payload.insert(QStringLiteral("revision"), object.value(QStringLiteral("revision")));
+        payload.insert(QStringLiteral("format"), static_cast<int>(exportRequest.format));
+        payload.insert(QStringLiteral("requestedBy"), user.value(QStringLiteral("userId")));
+        events_.publish(QString::fromStdString(sessionId), CollabEventBus::Export, payload);
     }
     return object;
 }
@@ -599,12 +866,12 @@ QJsonObject BackendServices::listVersions(const QString& token,
                                           const QString& drawingId) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "history", false)) {
+    if (!PermissionService::can(authenticate(token), "history", false)) {
         return forbidden("history");
     }
 
     std::vector<FormalVersion> versions;
-    repository_.listFormalVersions(drawingId.toStdString(), versions);
+    activeRepository_->listFormalVersions(drawingId.toStdString(), versions);
     QJsonArray items;
     for (const FormalVersion& version : versions) {
         QJsonObject item;
@@ -628,14 +895,14 @@ QJsonObject BackendServices::versionDiff(const QString& token,
                                          int fromRevision, int toRevision) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "history", false)) {
+    if (!PermissionService::can(authenticate(token), "history", false)) {
         return forbidden("history");
     }
 
     FormalVersion from;
     FormalVersion to;
-    if (!repository_.getFormalVersion(drawingId.toStdString(), fromRevision, from) ||
-        !repository_.getFormalVersion(drawingId.toStdString(), toRevision, to)) {
+    if (!activeRepository_->getFormalVersion(drawingId.toStdString(), fromRevision, from) ||
+        !activeRepository_->getFormalVersion(drawingId.toStdString(), toRevision, to)) {
         return errorObject(404, "VERSION_NOT_FOUND");
     }
 
@@ -693,11 +960,11 @@ QJsonObject BackendServices::sessionRole(const QString& token,
     if (!user.value("valid").toBool()) return user;
 
     CollabSessionInfo session;
-    if (!repository_.getSessionInfo(sessionId.toStdString(), session)) {
+    if (!ensureSession(sessionId, session)) {
         return errorObject(404, "SESSION_NOT_FOUND");
     }
     const bool mainClient = isMainClientFor(token, sessionId, clientId);
-    const UserContext context = auth_.authenticateToken(token);
+    const UserContext context = authenticate(token);
     AccessRole role = PermissionService::globalRole(context);
     if (mainClient && role == AccessRole::Editor) {
         role = AccessRole::MainClient;
@@ -723,7 +990,7 @@ QJsonObject BackendServices::queryAudit(const QString& token,
                                         const QJsonObject& filters) {
     const QJsonObject user = requireUser(token);
     if (!user.value("valid").toBool()) return user;
-    if (!PermissionService::can(auth_.authenticateToken(token), "audit", false)) {
+    if (!PermissionService::can(authenticate(token), "audit", false)) {
         return forbidden("audit");
     }
 
@@ -737,7 +1004,8 @@ QJsonObject BackendServices::queryAudit(const QString& token,
     }
 
     QJsonArray records;
-    for (const AuditRecord& record : repository_.auditRecords()) {
+    const std::vector<AuditRecord> auditRows = activeRepository_->listAudits(sessionId.toStdString());
+    for (const AuditRecord& record : auditRows) {
         if (record.sessionId != sessionId.toStdString()) continue;
         if (actionNumber >= 0 && static_cast<int>(record.action) != actionNumber) continue;
         if (!actorFilter.isEmpty() &&
@@ -761,5 +1029,72 @@ QJsonObject BackendServices::queryAudit(const QString& token,
     object.insert("count", records.size());
     object.insert("filters", filters);
     object.insert("records", records);
+    return object;
+}
+
+// ---------------------------------------------------------------------------
+// M10：presence 可见性（易失内存态，不入正式版本、不产生审计）
+// ---------------------------------------------------------------------------
+QJsonObject BackendServices::getPresence(const QString& token, const QString& sessionId) {
+    if (!requireUser(token).value(QStringLiteral("valid")).toBool()) {
+        return errorObject(401, "UNAUTHORIZED");
+    }
+    QJsonObject object = events_.getPresence(sessionId);
+    object.insert(QStringLiteral("status"), QStringLiteral("ok"));
+    object.insert(QStringLiteral("sessionId"), sessionId);
+    object.insert(QStringLiteral("memberCount"), events_.memberCount(sessionId));
+    return object;
+}
+
+QJsonObject BackendServices::publishPresence(const QString& token, const QString& sessionId,
+                                             const QJsonObject& presence) {
+    const QJsonObject user = requireUser(token);
+    if (!user.value(QStringLiteral("valid")).toBool()) {
+        return errorObject(401, "UNAUTHORIZED");
+    }
+    CollabSessionInfo session;
+    if (!ensureSession(sessionId, session)) {
+        return errorObject(404, "SESSION_NOT_FOUND");
+    }
+    // clientId 取 cursors/selections/drafts 中任一条的 self clientId；
+    // 若前端只上报 members，则回退为 userId（同一用户多端以 userId 合并）。
+    QString clientId;
+    for (const QString& key : {QStringLiteral("cursors"), QStringLiteral("selections"),
+                               QStringLiteral("drafts")}) {
+        const QJsonArray items = presence.value(key).toArray();
+        if (!items.isEmpty()) {
+            clientId = items.first().toObject().value(QStringLiteral("clientId")).toString();
+            break;
+        }
+    }
+    if (clientId.isEmpty()) clientId = presence.value(QStringLiteral("members")).toArray().first().toString();
+    if (clientId.isEmpty()) clientId = user.value(QStringLiteral("userId")).toString();
+    events_.setPresence(sessionId, clientId, presence);
+    QJsonObject object;
+    object.insert(QStringLiteral("status"), QStringLiteral("ok"));
+    object.insert(QStringLiteral("sessionId"), sessionId);
+    object.insert(QStringLiteral("clientId"), clientId);
+    return object;
+}
+
+QJsonObject BackendServices::publishDraft(const QString& token, const QString& sessionId,
+                                          const QString& clientId, const QJsonArray& elements) {
+    const QJsonObject user = requireUser(token);
+    if (!user.value(QStringLiteral("valid")).toBool()) {
+        return errorObject(401, "UNAUTHORIZED");
+    }
+    CollabSessionInfo session;
+    if (!ensureSession(sessionId, session)) {
+        return errorObject(404, "SESSION_NOT_FOUND");
+    }
+    if (clientId.isEmpty()) {
+        return errorObject(400, "CLIENT_ID_REQUIRED");
+    }
+    events_.setDraft(sessionId, clientId, elements);
+    QJsonObject object;
+    object.insert(QStringLiteral("status"), QStringLiteral("ok"));
+    object.insert(QStringLiteral("sessionId"), sessionId);
+    object.insert(QStringLiteral("clientId"), clientId);
+    object.insert(QStringLiteral("elementCount"), elements.size());
     return object;
 }

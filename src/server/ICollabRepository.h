@@ -42,6 +42,12 @@ public:
                                     std::vector<PendingChangeRecord>& outChanges) = 0;
 
     virtual bool appendAudit(const sketchcad::collab::AuditRecord& record) = 0;
+    // M11：按 session 读取审计（只追加、按时间升序）；默认空实现保持既有仓库兼容。
+    virtual std::vector<sketchcad::collab::AuditRecord> listAudits(
+        const std::string& sessionId) {
+        (void)sessionId;
+        return {};
+    }
     virtual bool insertExportRecord(const ExportRecord& record) = 0;
 };
 

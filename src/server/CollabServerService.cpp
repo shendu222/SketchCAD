@@ -119,6 +119,14 @@ collab::CollabResult CollabServerService::confirmChange(
         repository_.rollback();
         return fail(collab::CollabStatus::NotFound, "pending change not found");
     }
+    // M9：确认/拒绝与提交统一要求四字段齐全（历史脏数据缺字段时显式失败，
+    // 绝不把不完整载荷提升为正式版本）。
+    if (change.changeId.empty() || change.idempotencyKey.empty() ||
+        change.contentHash.empty() || change.expectedRevision < 0) {
+        repository_.rollback();
+        return fail(collab::CollabStatus::InvalidArgument,
+                    "stored change lacks required fields (changeId/idempotencyKey/expectedRevision/contentHash)");
+    }
     if (change.status != "pending") {
         repository_.rollback();
         return fail(collab::CollabStatus::Conflict, "pending change already resolved");
@@ -197,8 +205,18 @@ collab::CollabResult CollabServerService::rejectChange(
         return fail(collab::CollabStatus::InternalError, "cannot begin transaction");
     }
     PendingChangeRecord change;
-    if (!repository_.getPendingChange(changeId, change) ||
-        !repository_.setPendingStatus(changeId, "rejected")) {
+    if (!repository_.getPendingChange(changeId, change)) {
+        repository_.rollback();
+        return fail(collab::CollabStatus::NotFound, "pending change not found");
+    }
+    // M9：拒绝前同样校验四字段（与 submit/confirm 统一契约）。
+    if (change.changeId.empty() || change.idempotencyKey.empty() ||
+        change.contentHash.empty() || change.expectedRevision < 0) {
+        repository_.rollback();
+        return fail(collab::CollabStatus::InvalidArgument,
+                    "stored change lacks required fields (changeId/idempotencyKey/expectedRevision/contentHash)");
+    }
+    if (!repository_.setPendingStatus(changeId, "rejected")) {
         repository_.rollback();
         return fail(collab::CollabStatus::NotFound, "pending change not found");
     }
@@ -299,7 +317,14 @@ collab::CollabResult CollabServerService::exportFormalVersion(
     record.format = request.format;
     record.destination = request.destination;
     record.requestedBy = request.requestedBy;
+    // M11：导出严格引用服务端正式版本的 revision/contentHash，不读取任何 pending 图层。
     record.contentHash = version.contentHash;
+    record.source = "formal_version";
+    {
+        collab::AuditRecord timeProbe;
+        stampAudit(timeProbe);
+        record.exportedAt = timeProbe.timestamp;
+    }
 
     collab::AuditRecord audit;
     audit.auditId = nextAuditId("audit-export");

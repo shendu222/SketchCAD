@@ -28,7 +28,11 @@ int statusFromPayload(const QJsonObject& payload) {
 }  // namespace
 
 HttpServer::HttpServer(BackendServices& services, QObject* parent)
-    : QTcpServer(parent), services_(services) {}
+    : QTcpServer(parent), services_(services) {
+    // SSE 事件源：所有写操作产生的事件统一从此处按 sessionId 过滤下发。
+    connect(&services_.events(), &CollabEventBus::eventPublished,
+            this, &HttpServer::broadcastEvent);
+}
 
 bool HttpServer::start(const QString& host, quint16 port, QString* error) {
     const QHostAddress address = host == "0.0.0.0" ? QHostAddress::Any
@@ -55,6 +59,7 @@ void HttpServer::onDisconnected() {
     QTcpSocket* socket = qobject_cast<QTcpSocket*>(sender());
     if (!socket) return;
     buffers_.remove(socket);
+    sseClients_.remove(socket);
     socket->deleteLater();
 }
 
@@ -125,6 +130,17 @@ void HttpServer::handleRequest(QTcpSocket* socket,
     QString token;
     if (authorization.startsWith("Bearer ", Qt::CaseInsensitive)) {
         token = authorization.mid(7).trimmed();
+    }
+
+    // M10：SSE 事件流端点（长连接，不走 sendResponse 的 Connection: close）。
+    // EventSource 不支持自定义 Authorization 头，token 走 query 参数；
+    // 既有所有 Bearer 头契约保持不变。
+    if (method == "GET" && route.startsWith("/v1/sessions/") && route.endsWith("/events")) {
+        const QStringList parts = route.split('/', Qt::SkipEmptyParts);
+        const QString sessionId = parts.size() >= 3 ? parts.at(2) : QString();
+        const QString queryToken = QUrlQuery(url).queryItemValue(QStringLiteral("token"));
+        startSse(socket, sessionId, token.isEmpty() ? queryToken : token);
+        return;
     }
 
     QJsonObject response;
@@ -218,6 +234,21 @@ void HttpServer::handleRequest(QTcpSocket* socket,
         const QString changeId = parts.size() >= 5 ? parts.at(4) : QString();
         response = services_.rejectChange(token, sessionId, changeId,
                                           body.value("clientId").toString());
+    } else if (route.endsWith("/presence") && method == "POST") {
+        const QStringList parts = route.split('/', Qt::SkipEmptyParts);
+        const QString sessionId = parts.size() >= 3 ? parts.at(2) : QString();
+        response = services_.publishPresence(token, sessionId, body);
+    } else if (route.endsWith("/presence") && method == "GET") {
+        const QStringList parts = route.split('/', Qt::SkipEmptyParts);
+        const QString sessionId = parts.size() >= 3 ? parts.at(2) : QString();
+        response = services_.getPresence(token, sessionId);
+    } else if (route.endsWith("/drafts") && method == "POST") {
+        const QStringList parts = route.split('/', Qt::SkipEmptyParts);
+        const QString sessionId = parts.size() >= 3 ? parts.at(2) : QString();
+        QJsonArray elements = body.value(QStringLiteral("elements")).toArray();
+        response = services_.publishDraft(token, sessionId,
+                                          body.value(QStringLiteral("clientId")).toString(),
+                                          elements);
     } else if (route.endsWith("/audit") && method == "GET") {
         const QStringList parts = route.split('/', Qt::SkipEmptyParts);
         const QString sessionId = parts.size() >= 3 ? parts.at(2) : QString();
@@ -242,6 +273,55 @@ void HttpServer::handleRequest(QTcpSocket* socket,
     }
 
     sendResponse(socket, statusFromPayload(response), response);
+}
+
+void HttpServer::startSse(QTcpSocket* socket, const QString& sessionId, const QString& token) {
+    if (!socket) return;
+    if (!services_.requireUser(token).value(QStringLiteral("valid")).toBool()) {
+        QJsonObject error;
+        error.insert(QStringLiteral("status"), QStringLiteral("error"));
+        error.insert(QStringLiteral("error"),
+                     QJsonObject{{QStringLiteral("code"), 401},
+                                 {QStringLiteral("message"), QStringLiteral("UNAUTHORIZED")}});
+        sendResponse(socket, 401, error);
+        return;
+    }
+    // 长连接响应头：无 Content-Length、Connection: keep-alive，浏览器 EventSource 持续读取。
+    const QByteArray header =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/event-stream; charset=utf-8\r\n"
+        "Cache-Control: no-cache\r\n"
+        "Access-Control-Allow-Origin: *\r\n"
+        "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+        "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+        "Connection: keep-alive\r\n"
+        "X-Accel-Buffering: no\r\n\r\n";
+    socket->write(header);
+    // 首帧：ready 事件携带当前 session 与 token 校验成功信息，前端据此确认通道已建立。
+    QJsonObject payload;
+    payload.insert(QStringLiteral("sessionId"), sessionId);
+    payload.insert(QStringLiteral("reconnect"), true);
+    const QByteArray first = QByteArray("event: ready\ndata: ")
+        + QJsonDocument(payload).toJson(QJsonDocument::Compact) + "\n\n";
+    socket->write(first);
+    socket->flush();
+    sseClients_.insert(socket, sessionId);
+}
+
+void HttpServer::broadcastEvent(const QString& sessionId, const QString& eventType,
+                                const QJsonObject& payload) {
+    const QByteArray frame = QByteArray("event: ") + eventType.toUtf8()
+        + QByteArray("\ndata: ") + QJsonDocument(payload).toJson(QJsonDocument::Compact)
+        + QByteArray("\n\n");
+    for (auto it = sseClients_.constBegin(); it != sseClients_.constEnd(); ++it) {
+        QTcpSocket* socket = it.key();
+        // 空 sessionId = 广播（如无会话归属的正式版本变更）
+        if (!sessionId.isEmpty() && !it.value().isEmpty() && it.value() != sessionId) continue;
+        if (socket->state() == QAbstractSocket::ConnectedState) {
+            socket->write(frame);
+            socket->flush();
+        }
+    }
 }
 
 void HttpServer::sendResponse(QTcpSocket* socket,

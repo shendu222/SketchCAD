@@ -32,6 +32,9 @@ add_library(sketchcad_backend_core STATIC
     "${SKETCHCAD_BACKEND_SRC}/StdPartTemplateService.cpp"
     "${SKETCHCAD_BACKEND_SRC}/AiOrchestrationService.cpp"
     "${SKETCHCAD_BACKEND_SRC}/AuthService.cpp"
+    "${SKETCHCAD_BACKEND_SRC}/MySQLClient.cpp"
+    "${SKETCHCAD_BACKEND_SRC}/CollabEventBus.cpp"
+    "${SKETCHCAD_BACKEND_SRC}/MySQLCollabRepository.cpp"
     "${SKETCHCAD_BACKEND_SRC}/BackendServices.cpp"
 )
 target_include_directories(sketchcad_backend_core PUBLIC

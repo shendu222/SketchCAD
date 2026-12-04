@@ -6,6 +6,8 @@
 #include "BackendServices.h"
 #include "HttpServer.h"
 
+#include "../src/core/DrawingDb.h"
+
 int main(int argc, char** argv) {
     // 核心引擎可能使用 QtGui 类型（QColor/QFont/QPageLayout），需要平台插件。
     // 仅非 Windows 的无显示服务强制 offscreen（Linux/macOS 服务器）；Windows 默认
@@ -22,6 +24,13 @@ int main(int argc, char** argv) {
         qCritical() << "[FAIL] backend initialize failed:" << initError;
         return 1;
     }
+
+    // ── 数据库初始化：读取 ~/SketchCAD/db_config.json（PC 工具-选项 可配置），
+    // 连接 MySQL（默认 root/123456/localhost:3306/sketchCAD），建 users /
+    // collab_sessions 表并种子测试账号。任一失败静默降级：
+    // 登录回落 JSON 测试用户，会话回落内存存储，不中断服务。
+    services.initDatabase();
+    // ──────────────────────────────────────────────────────────────────────
 
     const QString host = std::getenv("SKETCHCAD_BACKEND_HOST")
                              ? QString::fromLocal8Bit(std::getenv("SKETCHCAD_BACKEND_HOST"))

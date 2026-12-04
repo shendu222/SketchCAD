@@ -2232,6 +2232,59 @@
       ]
     },
     {
+      "key": "grip",
+      "parameters": [
+        {
+          "order": 1,
+          "name": "name",
+          "value": "grip"
+        },
+        {
+          "order": 2,
+          "name": "zhName",
+          "value": "夹点编辑"
+        },
+        {
+          "order": 3,
+          "name": "category",
+          "value": "修改"
+        },
+        {
+          "order": 4,
+          "name": "summary",
+          "value": "移动图元的指定控制点（端点/中点/圆心/半径手柄）"
+        },
+        {
+          "order": 5,
+          "name": "usage",
+          "value": "grip <id> <handleIdx> <x,y>"
+        },
+        {
+          "order": 6,
+          "name": "params",
+          "value": ""
+        },
+        {
+          "order": 7,
+          "name": "example",
+          "value": "grip 1 0 10,20"
+        },
+        {
+          "order": 8,
+          "name": "related",
+          "value": [
+            "stretch",
+            "move"
+          ]
+        },
+        {
+          "order": 9,
+          "name": "shortcut",
+          "value": ""
+        }
+      ]
+    },
+    {
       "key": "join",
       "parameters": [
         {

@@ -37,6 +37,9 @@ struct ExportRecord {
     std::string destination;
     std::string requestedBy;
     std::string contentHash;
+    // M11：导出来源与时间戳——只引用服务端正式版本，绝不来自待确认图层。
+    std::string source = "formal_version";
+    std::string exportedAt;
 };
 
 }  // namespace server

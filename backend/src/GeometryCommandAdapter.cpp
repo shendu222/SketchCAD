@@ -86,7 +86,7 @@ CommandExecutionResult GeometryCommandAdapter::execute(const QString& commandLin
     }
 
     QJsonObject geometry;
-    geometry.insert("schemaVersion", 1);
+    geometry.insert("schemaVersion", 2);
     geometry.insert("engine", "core-element-adapter");
     geometry.insert("deterministic", true);
     geometry.insert("elements", elements);

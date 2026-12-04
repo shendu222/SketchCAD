@@ -46,6 +46,7 @@ set(CORE_SOURCES
     src/core/PluginManager.cpp
     src/core/Commands.cpp
     src/core/Geometry.cpp
+    src/core/RenderGeometry.cpp   # 图元→渲染参数唯一出口（12 类语义解析，与 PC 同源）
     src/core/DimStyle.cpp
     src/core/Trim.cpp
     src/core/ChamferFillet.cpp

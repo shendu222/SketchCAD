@@ -9,6 +9,7 @@
 
 #include "core/CommandInterpreter.h"
 #include "core/Element.h"
+#include "core/RenderGeometry.h"
 #include "core/SketchModel.h"
 
 namespace {
@@ -166,11 +167,19 @@ CommandExecutionResult CoreEngineAdapter::execute(const QString& commandLine) {
         if (element.radius > 0) item.insert(QStringLiteral("radius"), element.radius);
         if (!element.text.isEmpty()) item.insert(QStringLiteral("text"), element.text);
 
+        // 统一渲染参数：12 类图元的世界坐标语义（圆弧扫掠归一、样条采样、
+        // 标注比例换算、剖面线、块引用展开、文本外框）全部在 core 解析完毕。
+        // 前端只做「参数 → 顶点」的机械转换，不再自行推导几何，
+        // 从而保证同一图元在 PC 与 Web 上的语义、尺寸与图层归属完全一致。
+        item.insert(QStringLiteral("render"),
+                    SketchCAD::render::toJson(
+                        SketchCAD::render::buildParams(element, &impl_->model)));
+
         elements.append(item);
     }
 
     QJsonObject geometry;
-    geometry.insert(QStringLiteral("schemaVersion"), 1);
+    geometry.insert(QStringLiteral("schemaVersion"), 2);
     geometry.insert(QStringLiteral("engine"), QStringLiteral("sketchcad-core-command-interpreter"));
     geometry.insert(QStringLiteral("deterministic"), true);
     geometry.insert(QStringLiteral("elements"), elements);

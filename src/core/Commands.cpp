@@ -3567,6 +3567,47 @@ void CommandRegistry::registerBuiltins() {
         registerExact("explode",           mod);
         registerExact("align",             mod);
         registerExact("stretch",           mod);
+        // 夹点编辑：把第 idx 号控制点移到指定世界坐标。
+        // Web 端鼠标拖拽与桌面夹点编辑共用 geo::elementHandles/setElementHandle 索引语义，
+        // 一次 beginEdit + updateElementQuiet 构成单步撤销（与 PC 拖拽同源）。
+        registerExact("grip", std::make_shared<LambdaCommand>([](const CommandContext& cctx) {
+            SketchModel* model = cctx.model;
+            if (cctx.toks.size() < 4) {
+                model->log(QStringLiteral("用法: grip <id> <handleIdx> <x,y>"), QStringLiteral("warn"));
+                return false;
+            }
+            bool okId = false, okIdx = false;
+            const int id = cctx.toks.at(1).toInt(&okId);
+            const int idx = cctx.toks.at(2).toInt(&okIdx);
+            Vec3 target;
+            if (!okId || !okIdx || !cctx.tryParsePoint(cctx.toks.at(3), target)) {
+                model->log(QStringLiteral("grip: id / 手柄索引 / 坐标解析失败"), QStringLiteral("warn"));
+                return false;
+            }
+            if (!model->element(id)) {
+                model->log(QStringLiteral("grip: 图元不存在 #") + QString::number(id), QStringLiteral("warn"));
+                return false;
+            }
+            model->beginEdit(QStringLiteral("编辑-夹点"));
+            const bool changed = model->updateElementQuiet(id, [idx, &target](Element& e) {
+                if (idx == -1) {
+                    // 中点/中心手柄：整体平移使质心（线段中点 / 矩形中心）落到 target。
+                    const Vec3 c = geo::elementCentroid(e);
+                    const double dx = target.x - c.x;
+                    const double dy = target.y - c.y;
+                    for (Vec3& p : e.pts) { p.x += dx; p.y += dy; }
+                } else {
+                    geo::setElementHandle(e, idx, target);
+                }
+            });
+            if (!changed) {
+                model->log(QStringLiteral("grip: 手柄索引越界 ") + QString::number(idx), QStringLiteral("warn"));
+                return false;
+            }
+            model->log(QStringLiteral("已移动夹点 #") + QString::number(id)
+                       + QStringLiteral("/") + QString::number(idx));
+            return true;
+        }));
         // ---- 批量编辑三件套（JOIN / 命令行阵列）----
         registerExact("join",              mod);   // 连合：同层 Line/Arc → Polyline
         registerExact("arrayrect",         mod);   // 矩形阵列（命令行等价于 GUI 阵列对话框）

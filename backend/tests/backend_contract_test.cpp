@@ -58,11 +58,11 @@ int main(int argc, char** argv) {
 
     const QJsonObject health = services.health();
     check(health.value("status").toString() == "ok", "health status ok");
-    check(health.value("commandCount").toInt() == 223, "health reports 223 commands");
+    check(health.value("commandCount").toInt() == 224, "health reports 224 commands");
     check(!health.value("stdpartVersion").toString().isEmpty(), "stdpart version available");
 
     const QJsonObject commands = services.listCommands(editorToken);
-    check(commands.value("count").toInt() == 223, "command list returns 223 entries");
+    check(commands.value("count").toInt() == 224, "command list returns 224 entries");
     check(numericCode(services.listCommands("invalid-token")) == 401,
           "invalid token is unauthorized");
 
@@ -370,6 +370,63 @@ int main(int argc, char** argv) {
     const int revWeb = services.getSession(editorToken, "session-conflict").value("revision").toInt();
     check(revDesktop == revNow && revAndroid == revNow && revWeb == revNow,
           "three ends read identical revision from server authority");
+
+    // === M10：事件总线与 presence 合并（无需网络）===
+    CollabEventBus bus;
+    QString lastEventType;
+    QString lastEventSession;
+    QObject::connect(&bus, &CollabEventBus::eventPublished,
+                     [&](const QString& session, const QString& type, const QJsonObject&) {
+                         lastEventSession = session;
+                         lastEventType = type;
+                     });
+    QJsonObject p1;
+    p1.insert("members", QJsonArray{"client-a"});
+    QJsonArray cursorsA;
+    QJsonObject cursorA;
+    cursorA.insert("clientId", QStringLiteral("client-a"));
+    cursorA.insert("x", 1.0);
+    cursorsA.append(cursorA);
+    p1.insert("cursors", cursorsA);
+    p1.insert("selections", QJsonArray());
+    p1.insert("drafts", QJsonArray());
+    bus.setPresence("session-m10", "client-a", p1);
+    check(lastEventType == "presence" && lastEventSession == "session-m10",
+          "presence update publishes a presence event for its session");
+    QJsonObject p2;
+    p2.insert("members", QJsonArray{"client-b"});
+    QJsonArray cursorsB;
+    QJsonObject cursorB;
+    cursorB.insert("clientId", QStringLiteral("client-b"));
+    cursorB.insert("x", 9.0);
+    cursorsB.append(cursorB);
+    p2.insert("cursors", cursorsB);
+    p2.insert("selections", QJsonArray());
+    p2.insert("drafts", QJsonArray());
+    bus.setPresence("session-m10", "client-b", p2);
+    const QJsonObject merged = bus.getPresence("session-m10");
+    check(merged.value("cursors").toArray().size() == 2 && bus.memberCount("session-m10") == 2,
+          "presence merges two clients without overwriting each other");
+    // 伪造他人 clientId 的坐标应被过滤：client-a 上报 client-b 的光标无效。
+    QJsonObject forge = p1;
+    QJsonObject forgedCursor = cursorB;
+    forge.insert("cursors", QJsonArray{forgedCursor});
+    bus.setPresence("session-m10", "client-a", forge);
+    const QJsonObject afterForge = bus.getPresence("session-m10");
+    int bCursorCount = 0;
+    for (const QJsonValue& v : afterForge.value("cursors").toArray()) {
+        if (v.toObject().value("clientId").toString() == "client-b") ++bCursorCount;
+    }
+    check(bCursorCount == 1, "presence sanitizes self-reported clientId (no cursor spoofing)");
+    // 临时图元发布/清空
+    QJsonArray draftElements;
+    draftElements.append(QJsonObject{{"type", QStringLiteral("line")}});
+    bus.setDraft("session-m10", "client-a", draftElements);
+    check(bus.getPresence("session-m10").value("drafts").toArray().size() == 1,
+          "draft publish appears in presence");
+    bus.setDraft("session-m10", "client-a", QJsonArray());
+    check(bus.getPresence("session-m10").value("drafts").toArray().isEmpty(),
+          "draft clear removes in-progress element from presence");
 
     if (failures != 0) {
         std::cout << "[FAIL] backend contract failures=" << failures << '\n';

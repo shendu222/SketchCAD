@@ -43,6 +43,8 @@ public:
                             std::vector<PendingChangeRecord>& outChanges) override;
 
     bool appendAudit(const sketchcad::collab::AuditRecord& record) override;
+    std::vector<sketchcad::collab::AuditRecord> listAudits(
+        const std::string& sessionId) override;
     bool insertExportRecord(const ExportRecord& record) override;
 
     int commitCount() const { return commitCount_; }

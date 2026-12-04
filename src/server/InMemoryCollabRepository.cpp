@@ -198,6 +198,15 @@ bool InMemoryCollabRepository::appendAudit(const sketchcad::collab::AuditRecord&
     return true;
 }
 
+std::vector<sketchcad::collab::AuditRecord> InMemoryCollabRepository::listAudits(
+    const std::string& sessionId) {
+    std::vector<sketchcad::collab::AuditRecord> out;
+    for (const auto& record : audits_) {
+        if (record.sessionId == sessionId) out.push_back(record);
+    }
+    return out;
+}
+
 bool InMemoryCollabRepository::insertExportRecord(const ExportRecord& record) {
     exports_.push_back(record);
     return true;
