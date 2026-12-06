@@ -263,6 +263,12 @@
 			null
 		],
 		[
+			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/CollabEventBus.h",
+			"Mu",
+			"UVLADIE3JM/moc_CollabEventBus.cpp",
+			null
+		],
+		[
 			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/CommandGateway.h",
 			"Mu",
 			"UVLADIE3JM/moc_CommandGateway.cpp",
@@ -272,6 +278,18 @@
 			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/CoreEngineAdapter.h",
 			"Mu",
 			"UVLADIE3JM/moc_CoreEngineAdapter.cpp",
+			null
+		],
+		[
+			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/MySQLClient.h",
+			"Mu",
+			"UVLADIE3JM/moc_MySQLClient.cpp",
+			null
+		],
+		[
+			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/MySQLCollabRepository.h",
+			"Mu",
+			"UVLADIE3JM/moc_MySQLCollabRepository.cpp",
 			null
 		],
 		[
@@ -396,12 +414,27 @@
 			null
 		],
 		[
+			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/CollabEventBus.cpp",
+			"Mu",
+			null
+		],
+		[
 			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/CommandGateway.cpp",
 			"Mu",
 			null
 		],
 		[
 			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/CoreEngineAdapter.cpp",
+			"Mu",
+			null
+		],
+		[
+			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/MySQLClient.cpp",
+			"Mu",
+			null
+		],
+		[
+			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/backend/src/MySQLCollabRepository.cpp",
 			"Mu",
 			null
 		],

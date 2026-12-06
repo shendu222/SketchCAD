@@ -34,6 +34,8 @@ add_library(sketchcad_backend_core STATIC
     "${SKETCHCAD_BACKEND_SRC}/AuthService.cpp"
     "${SKETCHCAD_BACKEND_SRC}/MySQLClient.cpp"
     "${SKETCHCAD_BACKEND_SRC}/CollabEventBus.cpp"
+    # Q_OBJECT 头文件必须列入目标源，AUTOMOC 才会生成并编译其 moc 输出
+    "${SKETCHCAD_BACKEND_SRC}/CollabEventBus.h"
     "${SKETCHCAD_BACKEND_SRC}/MySQLCollabRepository.cpp"
     "${SKETCHCAD_BACKEND_SRC}/BackendServices.cpp"
 )
@@ -47,6 +49,7 @@ target_link_libraries(sketchcad_backend_core PUBLIC Qt6::Core sketchcad_core)
 
 add_executable(sketchcad_backend
     "${SKETCHCAD_BACKEND_SRC}/HttpServer.cpp"
+    "${SKETCHCAD_BACKEND_SRC}/HttpServer.h"
     "${SKETCHCAD_BACKEND_SRC}/main.cpp"
 )
 target_link_libraries(sketchcad_backend PRIVATE sketchcad_backend_core Qt6::Network Qt6::Gui)

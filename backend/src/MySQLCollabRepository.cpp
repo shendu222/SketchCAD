@@ -14,6 +14,16 @@ QString q(const std::string& s) { return QString::fromStdString(s); }
 QString escapeText(MySQLClient& db, const QString& s) { return "'" + db.escape(s) + "'"; }
 QString actionToString(int action) { return QString::number(action); }
 int actionFromString(const QString& s) { return s.toInt(); }
+// 审计/导出时间戳来自 CollabServerService::stampAudit 的 ISO 8601 带 Z 后缀字符串
+// （如 2026-12-05T12:34:56Z），MySQL DATETIME 严格模式拒收（错误 1292）。
+// 在持久化边界去掉 Z 后缀归一化；T 分隔符 MySQL 接受，无需转换。
+QString toMysqlDateTime(const QString& timestamp) {
+    QString out = timestamp;
+    if (!out.isEmpty() && (out.back() == QLatin1Char('Z') || out.back() == QLatin1Char('z'))) {
+        out.chop(1);
+    }
+    return out;
+}
 }
 
 MySQLCollabRepository::MySQLCollabRepository() = default;
@@ -337,7 +347,7 @@ bool MySQLCollabRepository::appendAudit(const sketchcad::collab::AuditRecord& re
         + escapeText(db, q(record.actorClientId)) + QStringLiteral(",")
         + escapeText(db, q(record.targetId)) + QStringLiteral(",")
         + escapeText(db, q(record.detail)) + QStringLiteral(",")
-        + escapeText(db, q(record.timestamp)) + QStringLiteral(")"));
+        + escapeText(db, toMysqlDateTime(q(record.timestamp))) + QStringLiteral(")"));
 }
 
 std::vector<sketchcad::collab::AuditRecord> MySQLCollabRepository::listAudits(
@@ -386,7 +396,7 @@ bool MySQLCollabRepository::insertExportRecord(const ExportRecord& record) {
         + escapeText(db, record.exportedAt.empty()
                              ? QDateTime::currentDateTimeUtc()
                                    .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
-                             : q(record.exportedAt))
+                             : toMysqlDateTime(q(record.exportedAt)))
         + QStringLiteral(",") + escapeText(db, q(record.source)) + QStringLiteral(")"));
 }
 

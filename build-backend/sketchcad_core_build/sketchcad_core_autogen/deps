@@ -1038,6 +1038,8 @@ sketchcad_core_autogen/timestamp: \
 	D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/QSelect.h \
 	D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/RecentFiles.cpp \
 	D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/RecentFiles.h \
+	D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/RenderGeometry.cpp \
+	D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/RenderGeometry.h \
 	D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/ScriptApi.cpp \
 	D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/ScriptApi.h \
 	D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/ScriptEngine.h \

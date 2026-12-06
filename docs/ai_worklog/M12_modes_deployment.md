@@ -67,3 +67,42 @@ cd web && npm test && npm run build
 | Web API 运行时注入 | PASS | `config.ts` + `public/config.js` + `index.html`；`npm run build` 后 `dist/config.js` 存在 |
 | 后端 Dockerfile 语法 | PASS | 文件已补，`docker compose config` 解析通过 |
 | 全栈容器实跑 | SKIPPED/BLOCKED | Docker Desktop daemon 未运行（`npipe://./pipe/dockerDesktopLinuxEngine` 不存在）；启动 Docker Desktop 后 `docker compose build && docker compose up` |
+
+## 8. 全栈容器实跑（2026-12-06，验收矩阵 M4 解锁）
+
+> 承接第 5 节恢复条件：启动 Docker Desktop 后实跑 `docker compose build && docker compose up`。
+> 历史快照（本节上方表格与 M13 日志第 7 节的 BLOCKED 行）保持其日期状态不改写；实时状态以 `tests/acceptance_matrix.py` 为准。
+
+### 8.1 环境与构建前置修复
+
+- Docker Desktop 29.4.0（context `desktop-linux`，WSL2 后端）；daemon 原未运行，经 `Docker Desktop.exe` 启动后就绪（`docker info` → Server Version 29.4.0）。
+- 构建前修复三处部署工件缺口（首轮仅语法校验、从未实跑，实跑时显形）：
+  1. **`.dockerignore` 缺约 1.8G 排除项**：`tools/`（1.4G JDK/Gradle/Android SDK）、根 `dist/`（232M）、`libredwg/`（158M——证实非构建依赖：DwgBridge 为纯 QProcess 封装，转换器本体在工程外 `../../thirdparty/libredwg-0.14` 独立构建）、`build-tests-collab/`；修复后 backend 构建上下文仅 472.61 kB。
+  2. **新建 `web/.dockerignore`**：`node_modules`（67M，含 esbuild/rollup 等 Windows 平台原生包，不排除会被 `COPY . .` 覆盖容器内 `npm ci` 的 Linux 产物）与 `dist`；web 上下文仅 3.06 kB。
+  3. **compose 注入 `SKETCHCAD_BACKEND_HOST: 0.0.0.0`**：`main.cpp` 默认绑 `127.0.0.1`，容器内绑 loopback 会导致宿主机端口映射不可达。
+
+### 8.2 Linux 编译兼容修复（两处源码改动，均跨平台中性）
+
+| 文件 | 修复 | 原因 |
+| --- | --- | --- |
+| `src/core/Commands.cpp` | 显式 `#include <QJsonDocument>` | Windows/MinGW 包含链恰好传递包含；Linux GCC + Ubuntu 24.04 apt Qt6 只有前向声明（incomplete type，standards 命令的 QJsonValue 序列化处报错 1292 类编译失败） |
+| `backend/src/BackendServices.cpp:535` | `static_cast<int>(version.revision)` | Linux `int64_t=long` 对 `QJsonValue(int)`/`QJsonValue(qint64)` 双构造二义（Windows MinGW `int64_t=long long` 恰为精确匹配）；与同文件 592/877 行既有 static_cast 风格一致；已排查其余全部 revision 插入点（saveDocument/versionDiff/契约测试均为 int 参数或 int 字面量），无其他风险点 |
+
+修复后 Windows 侧增量重建 + `ctest backend_contract` 1/1 Passed（两处改动无回归）。
+
+### 8.3 构建与实跑结果
+
+- `docker compose build` 双镜像绿：backend（ubuntu 24.04 两阶段，136/136 编译单元，运行时按与编译期一致的 `/src` 路径拷贝二进制 + command_catalog + stdpart + test_users）、web（node alpine `npm ci` + vite build → nginx alpine 托管）。
+- `docker compose up -d`：双容器 Up；端口映射 `0.0.0.0:18080->18080`、`0.0.0.0:5175->80`。
+- 后端 `/health`：`repositoryKind=memory`（容器无 MySQL env，按设计回落内存仓库）、`commandCount=224`、`stdpartCategoryCount=193`、stdpart 版本哈希 `539d2e2134229c4d` **与 Windows 构建一致**。
+- 前端 `http://localhost:5175/`：nginx 返回构建后 index.html，`/config.js` 运行时注入点就位（M12 第 4 节改造生效）。
+- **核心引擎容器内出几何**：`POST /v1/commands/execute` 执行 `line 0,0 50,0` 返回真实几何（`engine=sketchcad-core-command-interpreter`、`source=sketchcad-core`、点 (0,0)-(50,0)）——Linux 编译的 sketchcad_core 与 Windows 同源等价。
+- **协同全流程**：内存仓库自带 drawing-1 rev 7 种子（容器内 createSession 返回 revision=7；`initDatabase` 的 drawing-1 补种逻辑在 mysql 分支内，内存仓库种子行为由会话/save 响应推证）；save rev1 被「版本只前进」守卫正确 409 拒绝；submit（expectedRevision=7）→ accepted；主客户端 confirm → revision 8；export rev 8 → 容器内 `/tmp/docker-export.json` 15 字节 `{"elements":[]}`；正式版本查询 rev 8 正确；会话审计 4 条（submit/confirm/version/export）完整。
+- 启动日志正常：`listening on 0.0.0.0:18080`；SQLite 驱动缺失（运行时镜像未装 `libqt6sql6-sqlite`）按设计优雅降级为文件存储。
+- 栈保持运行供浏览器验证（前端 http://localhost:5175、后端 http://127.0.0.1:18080）；停止用 `docker compose down`。
+
+### 8.4 遗留观察（本轮未处理）
+
+- 运行时镜像未装 `libqt6sql6-sqlite`：容器内 DrawingDb 图纸档案降级为文件存储；需要时加包装一行即可。
+- compose 未含 MySQL 服务（M4 验收口径 = 后端+前端全栈）；MySQL 全栈需加 mysql 服务并注入 `SKETCHCAD_DB_*` + `SKETCHCAD_COLLAB_REPOSITORY=mysql`（衔接 M11 第 9 节 MySQL 通道，注意容器内 libmysql 需换 Linux 客户端库——MySQLClient 当前候选路径为 Windows 形态）。
+- Git Bash 下 `docker compose exec` 的参数路径会被 MSYS 转写（`/tmp/...` → Windows 临时路径），须 `MSYS_NO_PATHCONV=1` 前缀。

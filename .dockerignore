@@ -1,0 +1,52 @@
+# ===== SketchCAD 全栈 Docker 构建上下文忽略清单 =====
+# 用途：backend 服务构建上下文 = 项目根目录（见 docker-compose.yml: context: .）。
+# 只排除与后端编译无关的大体积 / 平台相关目录，避免两类问题：
+#   1) 拷入宿主机 .git（GB 级）拖慢构建上下文传输；
+#   2) 拷入宿主机 build*/ 的 Windows 平台 CMake 缓存，与容器内 Linux 构建冲突
+#      （backend/Dockerfile 用 `COPY . .` 后再 `cmake -B build`）。
+# 注：本文件仅作用于「上下文 = 根目录」的 backend 构建；web 服务上下文为 web/，
+#     不受此文件影响（如需可为 web/ 单独建 .dockerignore）。
+
+# 版本控制
+.git
+.gitignore
+
+# 宿主机构建产物（含 Windows 平台 CMake 缓存，严禁进入容器）
+build/
+build-backend/
+build-tests-server/
+build-tests-collab/
+
+# 宿主侧工具链与安装器（JDK/Gradle/Android SDK，约 1.4G，与后端构建无关）
+tools/
+
+# 桌面打包产物与前端构建输出（与后端编译无关）
+dist/
+
+# LibreDWG 独立转换器检出（非构建依赖：DwgBridge 为纯 QProcess 封装，
+# 转换器本体在工程外 ../../thirdparty/libredwg-0.14 独立构建，绝不进入本工程目标）
+libredwg/
+
+# 前端（独立 compose 服务，构建上下文 = web，与后端无关）
+web/
+
+# Android 端（.gradle 缓存，与后端无关）
+android/
+
+# 图纸/标准文件库（大体积 .dwg/.pdf，与后端编译无关）
+AWX_CAD_Lib/
+
+# 文档与工具目录（与后端编译无关）
+docs/
+.creative-design/
+.workflow/
+.workbuddy/
+
+# 任何位置的 node_modules
+**/node_modules
+
+# 杂项大文件（与后端编译无关）
+*.exe
+.tmp_logo.png
+CAD封面.jpeg
+SketchCAD.png

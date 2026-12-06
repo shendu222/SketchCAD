@@ -183,7 +183,7 @@ UserContext BackendServices::loginFromMySQL(const QString& username, const QStri
         return result;
     }
     const QString sql = QStringLiteral(
-        "SELECT userId, role FROM users WHERE username='%1' AND password='%2'")
+        "SELECT user_id, role FROM users WHERE username='%1' AND password='%2'")
         .arg(mysql.escape(username), mysql.escape(password));
     const QVector<QStringList> rows = mysql.query(sql);
     if (!rows.isEmpty()) {
@@ -206,7 +206,7 @@ UserContext BackendServices::authenticate(const QString& token) const {
     MySQLClient& mysql = MySQLClient::instance();
     if (!mysql.isConnected() || token.isEmpty()) return UserContext{};
     const QVector<QStringList> rows = mysql.query(QStringLiteral(
-        "SELECT userId, username, role FROM users WHERE username='%1'")
+        "SELECT user_id, username, role FROM users WHERE username='%1'")
         .arg(mysql.escape(token)));
     if (rows.isEmpty()) return UserContext{};
     UserContext restored;
@@ -275,30 +275,55 @@ void BackendServices::initDatabase() {
         }
     }
 
-    // 建表（users / collab_sessions）
+    // 建表与 schema 调和（users / collab_sessions）。
+    // 001 迁移的规范列为 snake_case（user_id/session_id/...），认证通道历史实现曾用
+    // camelCase（userId/sessionId/...），同库双 schema 按先建者生效、另一侧查询与外键落空
+    // （FK → users(user_id) / collab_sessions(session_id) 报 3734/1054）。统一策略：
+    // 规范列名为唯一事实，认证所需列守卫补列，迁移先建与认证先建两种顺序均收敛到同一 schema。
     mysql.exec(QStringLiteral(
         "CREATE TABLE IF NOT EXISTS users ("
-        "userId VARCHAR(64) NOT NULL PRIMARY KEY,"
+        "user_id VARCHAR(64) NOT NULL PRIMARY KEY,"
+        "display_name VARCHAR(255) NOT NULL DEFAULT '',"
         "username VARCHAR(64) NOT NULL UNIQUE,"
-        "password VARCHAR(128) NOT NULL,"
+        "password VARCHAR(128) NOT NULL DEFAULT '',"
         "role VARCHAR(20) NOT NULL DEFAULT 'viewer',"
-        "createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"));
+    // 已存在的 001 式 users 表（无认证列）：守卫补列。username 以 NULL 唯一补列，
+    // 既有行不冲突（多 NULL 不违反唯一约束）；display_name 放宽默认值供种子 INSERT 使用。
+    auto columnExists = [&mysql](const QString& table, const QString& column) {
+        return mysql.queryScalar(QStringLiteral(
+            "SELECT COUNT(*) FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '%1' AND COLUMN_NAME = '%2'")
+            .arg(table, column)) != QStringLiteral("0");
+    };
+    if (!columnExists(QStringLiteral("users"), QStringLiteral("username")))
+        mysql.exec(QStringLiteral("ALTER TABLE users ADD COLUMN username VARCHAR(64) NULL UNIQUE"));
+    if (!columnExists(QStringLiteral("users"), QStringLiteral("password")))
+        mysql.exec(QStringLiteral("ALTER TABLE users ADD COLUMN password VARCHAR(128) NOT NULL DEFAULT ''"));
+    if (!columnExists(QStringLiteral("users"), QStringLiteral("role")))
+        mysql.exec(QStringLiteral("ALTER TABLE users ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'viewer'"));
+    if (columnExists(QStringLiteral("users"), QStringLiteral("display_name")))
+        mysql.exec(QStringLiteral("ALTER TABLE users MODIFY COLUMN display_name VARCHAR(255) NOT NULL DEFAULT ''"));
+    // collab_sessions：列名/类型与 001 对齐（session_id VARCHAR(64) 等），认证通道先建表时
+    // 后续 001 外键不因名称/长度错位失败。此处不建外键（全新库 drawings/users 可能尚不
+    // 存在）；迁移先建时由 001 的 CREATE 提供完整约束，本语句自动让位。
     mysql.exec(QStringLiteral(
         "CREATE TABLE IF NOT EXISTS collab_sessions ("
-        "sessionId VARCHAR(128) NOT NULL PRIMARY KEY,"
-        "drawingId VARCHAR(128) NOT NULL,"
-        "mainClientId VARCHAR(128) NOT NULL,"
-        "mainUserId VARCHAR(128) NOT NULL,"
-        "status VARCHAR(32) NOT NULL DEFAULT 'active',"
-        "updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"
+        "session_id VARCHAR(64) NOT NULL PRIMARY KEY,"
+        "drawing_id VARCHAR(64) NOT NULL,"
+        "main_client_id VARCHAR(64) NOT NULL,"
+        "main_user_id VARCHAR(64) NOT NULL,"
+        "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+        "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,"
+        "KEY idx_sessions_drawing (drawing_id)"
         ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"));
 
-    // users 表为空时种子三端测试账号（与 JSON 测试用户同凭据，行为一致）
+    // users 表为空时种子三端测试账号（userId 与 JSON 测试用户一致，协同外键 main_user_id 可命中）
     const QString count = mysql.queryScalar(QStringLiteral("SELECT COUNT(*) FROM users"));
     if (count == QStringLiteral("0")) {
         mysql.exec(QStringLiteral(
-            "INSERT INTO users (userId, username, password, role) VALUES "
+            "INSERT INTO users (user_id, username, password, role) VALUES "
             "('u-admin','admin','test-admin','admin'),"
             "('u-editor','editor','test-editor','editor'),"
             "('u-viewer','viewer','test-viewer','viewer'),"
@@ -319,8 +344,8 @@ bool BackendServices::ensureSession(const QString& sessionId,
         return false;
     }
     const QVector<QStringList> rows = mysql.query(QStringLiteral(
-        "SELECT sessionId, drawingId, mainClientId, mainUserId FROM collab_sessions "
-        "WHERE sessionId='%1'").arg(mysql.escape(sessionId)));
+        "SELECT session_id, drawing_id, main_client_id, main_user_id FROM collab_sessions "
+        "WHERE session_id='%1'").arg(mysql.escape(sessionId)));
     if (rows.isEmpty()) {
         return false;
     }
@@ -507,7 +532,7 @@ QJsonObject BackendServices::getVersion(const QString& token,
     QJsonObject object;
     object.insert("status", "ok");
     object.insert("drawingId", drawingId);
-    object.insert("revision", version.revision);
+    object.insert("revision", static_cast<int>(version.revision));
     object.insert("geometryJson", QString::fromStdString(version.geometryJson));
     object.insert("contentHash", QString::fromStdString(version.contentHash));
     object.insert("createdBy", QString::fromStdString(version.createdBy));
@@ -545,14 +570,16 @@ QJsonObject BackendServices::createSession(const QString& token,
         return errorObject(400, "INVALID_SESSION");
     }
 
-    // ── MySQL 持久化同步：会话创建后将关键信息写入 collab_sessions 表 ──
+    // ── MySQL 持久化同步：会话创建后将关键信息写入 collab_sessions 表（snake_case 规范列，
+    //    与 001/MySQL 仓库一致；规范 schema 无 status 列，去除。MySQL 仓库模式下上行
+    //    upsertSessionInfo 已写全字段，此处 ON DUPLICATE 仅同值刷新，无冲突）──
     MySQLClient& mysql = MySQLClient::instance();
     if (mysql.isConnected()) {
         mysql.exec(QStringLiteral(
-            "INSERT INTO collab_sessions (sessionId, drawingId, mainClientId, mainUserId, status) "
-            "VALUES ('%1','%2','%3','%4','active') "
-            "ON DUPLICATE KEY UPDATE drawingId=VALUES(drawingId), "
-            "mainClientId=VALUES(mainClientId), mainUserId=VALUES(mainUserId), status=VALUES(status)")
+            "INSERT INTO collab_sessions (session_id, drawing_id, main_client_id, main_user_id) "
+            "VALUES ('%1','%2','%3','%4') "
+            "ON DUPLICATE KEY UPDATE drawing_id=VALUES(drawing_id), "
+            "main_client_id=VALUES(main_client_id), main_user_id=VALUES(main_user_id)")
             .arg(mysql.escape(sessionId), mysql.escape(drawingId),
                  mysql.escape(mainClientId), mysql.escape(mainUserId)));
     }

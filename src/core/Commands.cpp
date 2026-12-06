@@ -27,6 +27,7 @@
 #include "AliasTable.h"        // help 总表：别名单列；help <cmd> 先解析别名
 #include "weld/WeldSymbol.h"    // 焊缝符号（GB/T 324）：WELD 命令几何生成
 #include <QRegularExpression>
+#include <QJsonDocument>     // standards 命令：QJsonValue 子对象/数组紧凑序列化（Linux/GCC 不传递包含 QJsonDocument，须显式）
 #include <QFile>              // P0-01：dxfout 文件写出
 #include <QMap>
 #include <cmath>             // 正多边形命令行显式尺寸：sin/cos/acos 确定性计算顶点

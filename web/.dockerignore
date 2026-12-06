@@ -1,0 +1,6 @@
+# ===== web/ 独立构建上下文忽略清单（docker-compose.yml web 服务 context = web）=====
+# 宿主 node_modules 含 Windows 平台二进制（esbuild/rollup 等原生包），
+# 若被 COPY . . 拷入容器会污染 npm ci 的 Linux 产物，导致构建或运行损坏；
+# dist 为宿主旧构建产物，镜像内由 npm run build 重新生成。
+node_modules
+dist

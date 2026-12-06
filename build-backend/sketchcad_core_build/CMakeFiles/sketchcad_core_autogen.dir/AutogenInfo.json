@@ -1082,6 +1082,12 @@
 			null
 		],
 		[
+			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/RenderGeometry.h",
+			"MU",
+			"PRMOGMWJPH/moc_RenderGeometry.cpp",
+			null
+		],
+		[
 			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/ScriptApi.h",
 			"MU",
 			"PRMOGMWJPH/moc_ScriptApi.cpp",
@@ -1715,6 +1721,11 @@
 		],
 		[
 			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/RecentFiles.cpp",
+			"MU",
+			null
+		],
+		[
+			"D:/01-CAD/02-avticationCAD/sketch-cad-cpp/src/core/RenderGeometry.cpp",
 			"MU",
 			null
 		],

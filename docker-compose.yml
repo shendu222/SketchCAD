@@ -9,6 +9,8 @@ services:
       - "18080:18080"
     environment:
       QT_QPA_PLATFORM: offscreen
+      # main.cpp 默认绑 127.0.0.1；容器内须绑 0.0.0.0，宿主机端口映射才可达。
+      SKETCHCAD_BACKEND_HOST: 0.0.0.0
 
   web:
     build:
