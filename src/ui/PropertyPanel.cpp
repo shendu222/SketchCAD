@@ -21,11 +21,37 @@
 #include <QCheckBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QScrollArea>
+#include <QFrame>
+#include <QEvent>
 #include <QColorDialog>
 #include <QGroupBox>
 #include <QSignalBlocker>
 
 namespace SketchCAD {
+
+// 属性面板标签列可收缩（见构造函数）：宽度不足时以省略号收尾，避免长标签
+// （如「与X轴夹角」）把字段列挤到容器外、导致右侧控件溢出。
+// 全文单独存于 _fullText 属性，重译与动态改名后仍能正确重新省略。
+void setElidedLabel(QLabel* lb, const QString& text) {
+    if (!lb) return;
+    lb->setProperty("_fullText", text);
+    lb->setToolTip(text);
+    const QFontMetrics fm(lb->font());
+    lb->setText(fm.elidedText(text, Qt::ElideRight, qMax(10, lb->width())));
+}
+
+// 标签宽度变化时按新宽度重算省略号（全文存于 _fullText）。
+bool PropertyPanel::eventFilter(QObject* obj, QEvent* ev) {
+    if (ev && ev->type() == QEvent::Resize) {
+        if (auto* lb = qobject_cast<QLabel*>(obj)) {
+            if (lb->property("_fullText").isValid())
+                setElidedLabel(lb, lb->property("_fullText").toString());
+        }
+    }
+    return QWidget::eventFilter(obj, ev);
+}
 
 // 属性面板里的预设色板（与工具条同一套配色，避免两处色号不一致）
 static const QVector<QColor>& kPresets() {
@@ -39,7 +65,30 @@ static const QVector<QColor>& kPresets() {
 
 PropertyPanel::PropertyPanel(SketchModel* m, QWidget* p)
     : QWidget(p), model_(m) {
-    form_ = new QFormLayout(this);
+    // 表单行数随图元类型变化（最多 20+ 行），直接铺在面板上会把「属性面板/AI/协同」
+    // 三个页共用的 QTabWidget 的最小高度顶大，导致右栏其它面板（含底部输入行）被挤出视口。
+    // 这里改为：表单放进可滚动的内容区，面板本体只保留滚动区，
+    // 最小高度因此固定在一个小值，剩余空间由滚动区内部按需滚动。
+    auto* content = new QWidget(this);
+    form_ = new QFormLayout(content);
+    form_->setContentsMargins(6, 6, 6, 6);
+    // 字段列可压缩：窄栏时字段先让位给标签列，避免右侧控件被裁到容器外。
+    form_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form_->setRowWrapPolicy(QFormLayout::DontWrapRows);
+    form_->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    // 内容区允许比视口窄：随视口收缩而不是撑出横向滚动条，
+    // 这样标签列与字段列都在可视范围内（溢出表现为滚动条而非裁切）。
+    content->setMinimumWidth(0);
+    scroll->setWidget(content);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    root->addWidget(scroll);
     lId = new QLabel("-"); lType = new QLabel("-");
     eName = new QLineEdit(); eLayer = new QLineEdit("0");
     eText = new QLineEdit();
@@ -188,15 +237,48 @@ PropertyPanel::PropertyPanel(SketchModel* m, QWidget* p)
     form_->addRow(SketchCAD::I18n::t(QString::fromUtf8("配合代号")), eFit);
     form_->addRow(SketchCAD::I18n::t(QString::fromUtf8("标注标准")), cDimStd);
     // 线宽：下拉框 + “恢复默认”按钮（清除手动覆盖，回到线型派生档位）
+    // 窄面板下这一行放不下会让「恢复默认」按钮溢出容器右缘，故下拉框可压缩、
+    // 按钮保留自身最小宽度，并允许整行横向滚动（滚动区已设 ScrollBarAsNeeded）。
     auto* wRow = new QWidget();
     auto* wLay = new QHBoxLayout(wRow);
     wLay->setContentsMargins(0, 0, 0, 0); wLay->setSpacing(6);
-    wLay->addWidget(cWidth); wLay->addWidget(bWidthAuto);
+    cWidth->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);   // 窄栏时先压下拉框
+    cWidth->setMinimumWidth(48);
+    bWidthAuto->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    wLay->addWidget(cWidth, 1);
+    wLay->addWidget(bWidthAuto);
     form_->addRow(SketchCAD::I18n::t(QString::fromUtf8("线宽")), wRow);
     form_->addRow(SketchCAD::I18n::t(QString::fromUtf8("线型")), cLineStyle);
     form_->addRow(QStringLiteral("ByLayer"), cByLayer);
     form_->addRow(SketchCAD::I18n::t(QString::fromUtf8("常用色")), presetRow);
     form_->addRow(SketchCAD::I18n::t(QString::fromUtf8("颜色")), bColor);
+    // 字段控件统一「可压缩」策略：窄栏时 QFormLayout 优先压缩字段列，
+    // 标签列保持完整文案，避免字段控件（右缘的「自定义...」等）溢出容器。
+    for (int i = 0; i < form_->count(); ++i) {
+        QLayoutItem* item = form_->itemAt(i);
+        if (!item) continue;
+        auto* w = qobject_cast<QWidget*>(item->widget());
+        if (!w) continue;
+        const QSizePolicy::Policy hp = w->sizePolicy().horizontalPolicy();
+        if (hp == QSizePolicy::Fixed || hp == QSizePolicy::Minimum) {
+            w->setSizePolicy(QSizePolicy::Preferred, w->sizePolicy().verticalPolicy());
+        }
+    }
+    // 标签列同样可压缩并启用省略号：QFormLayout 的标签列宽默认等于最长标签
+    // （如「与X轴夹角」），不可收缩会把字段列挤到容器外（右侧「自定义...」按钮溢出）。
+    // 这里让标签列参与收缩，宽度不足时以省略号收尾，保证字段控件始终在视口内。
+    // 全文单独存于 _fullText 属性：省略号只是显示态，重译（retranslate）后仍能取回完整文案。
+    for (int i = 0; i < form_->count(); ++i) {
+        QLayoutItem* item = form_->itemAt(i);
+        if (!item) continue;
+        auto* label = qobject_cast<QLabel*>(item->widget());
+        if (!label) continue;
+        label->setMinimumWidth(40);
+        label->setSizePolicy(QSizePolicy::Ignored, label->sizePolicy().verticalPolicy());
+        label->setProperty("_fullText", label->text());
+        // resizeEvent 是 protected，不能直接连接；用事件过滤器监听 Resize。
+        label->installEventFilter(this);
+    }
 
     connect(eName, &QLineEdit::editingFinished, this, &PropertyPanel::apply);
     connect(eLayer, &QLineEdit::editingFinished, this, &PropertyPanel::apply);
@@ -259,9 +341,11 @@ void PropertyPanel::showRow(QWidget* field, bool on) {
 // 语言切换：重译表单静态行标签。用 labelForField 反查构造时 addRow 生成的标签并重设文本；
 // 动态字段值（坐标/名称/文本/公差）由 load()/onSelectionChanged 下次刷新时重算，此处不动。
 void PropertyPanel::retranslate() {
+    // 标签列可收缩（见构造函数）：显示态可能是省略号，全文另存于 _fullText。
+    // 重译时必须同时更新 _fullText，否则省略计算会基于旧语言文本。
     auto relabel = [this](QWidget* field, const char* zh) {
         if (QLabel* lb = qobject_cast<QLabel*>(form_->labelForField(field)))
-            lb->setText(SketchCAD::I18n::t(QString::fromUtf8(zh)));
+            setElidedLabel(lb, SketchCAD::I18n::t(QString::fromUtf8(zh)));
     };
     relabel(lId,         "编号");
     relabel(lType,       "类型");
@@ -293,8 +377,9 @@ void PropertyPanel::retranslate() {
     relabel(cByLayer,    "ByLayer");
     relabel(bColor,      "颜色");
     // 「起点/基点 X/Y」随图元类型切换，交给当前刷新逻辑重算
-    labX->setText(SketchCAD::I18n::t(QString::fromUtf8("起点 X")));
-    labY->setText(SketchCAD::I18n::t(QString::fromUtf8("起点 Y")));
+    for (QLabel* lb : {labX, labY}) {
+        if (lb) setElidedLabel(lb, lb->property("_fullText").toString());
+    }
     // 预设色板/线型下拉里的条目（含线型名）由 load() 重建，无需在此处理
 }
 
@@ -308,8 +393,8 @@ void PropertyPanel::clearFields() {
     for (auto* s : {sX, sY, sX2, sY2, sLen, sAng, sR}) s->setValue(0);
     sPolySides->setValue(3);
     for (auto* s : {sPolySideLen, sPolyInRadius, sPolyCircRadius}) s->setValue(0);
-    labX->setText(SketchCAD::I18n::t(QString::fromUtf8("起点 X")));
-    labY->setText(SketchCAD::I18n::t(QString::fromUtf8("起点 Y")));
+    setElidedLabel(labX, SketchCAD::I18n::t(QString::fromUtf8("起点 X")));
+    setElidedLabel(labY, SketchCAD::I18n::t(QString::fromUtf8("起点 Y")));
     for (QWidget* w : {(QWidget*)sX2, (QWidget*)sY2, (QWidget*)sLen,
                        (QWidget*)sAng, (QWidget*)sR, (QWidget*)eText, (QWidget*)sDimValue,
                        (QWidget*)sTolUp, (QWidget*)sTolLo, (QWidget*)eFit, (QWidget*)cDimStd,
@@ -366,8 +451,10 @@ void PropertyPanel::load(int id) {
     const bool isTextLike = isText || isMText || isDim || isFcf || isMLeader || isTable;
 
     if (!e->pts.empty()) { sX->setValue(e->pts[0].x); sY->setValue(e->pts[0].y); }
-    labX->setText(isLine ? SketchCAD::I18n::t(QString::fromUtf8("起点 X")) : SketchCAD::I18n::t(QString::fromUtf8("基点 X")));
-    labY->setText(isLine ? SketchCAD::I18n::t(QString::fromUtf8("起点 Y")) : SketchCAD::I18n::t(QString::fromUtf8("基点 Y")));
+    setElidedLabel(labX, isLine ? SketchCAD::I18n::t(QString::fromUtf8("起点 X"))
+                                : SketchCAD::I18n::t(QString::fromUtf8("基点 X")));
+    setElidedLabel(labY, isLine ? SketchCAD::I18n::t(QString::fromUtf8("起点 Y"))
+                                : SketchCAD::I18n::t(QString::fromUtf8("基点 Y")));
 
     // 直线：终点 + 长度 + 夹角。长度与夹角是「派生属性」，
     // 既能被读出来，也能被改回去（改完反算终点），这才叫真正的可编辑。

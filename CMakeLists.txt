@@ -125,6 +125,7 @@ set(CORE_SOURCES
     src/core/Diagnostics.cpp   # 诊断：Qt 日志滚动落盘 + Windows 崩溃 mini-dump + 会话标记
     src/core/DiagBundle.cpp    # 诊断包：Stored-ZIP 写入器 + 打包编排（纯 core 可无头直测）
     src/core/Telemetry.cpp     # 遥测出口（默认关闭零外发；开关+出口双门闩）
+    src/core/DbConfigManager.cpp  # 统一数据库配置（图纸库 + 协同库，集中管理）
     src/core/DrawingDb.cpp     # 绘图数据库存储层（SQLite，启动静默连接；图档+模板 CRUD）
     # ---- AI 自然语言助手（LLM 嵌入；云端/本地/离线 Mock 可切换）----
     # LlmProvider 为含 Q_OBJECT 的抽象基类，薄 .cpp 接管 moc 生成的 vtable/metaobject
@@ -295,6 +296,38 @@ target_include_directories(SketchCAD PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
 target_compile_options(SketchCAD PRIVATE -Wall -Wextra)
+
+# ---- 界面布局回归测试（离屏） ----------------------------------------------
+# 断言「关闭合规检查面板后，AI 助手底部输入行仍完整落在右栏视口内」，
+# 以及右栏各 tab 页的底部控件均不溢出容器。
+# 复用与主程序相同的 MainWindow 源文件，因此测的就是真实布局代码。
+add_executable(layout_regression_test
+    tests/ui/layout_regression_test.cpp
+    src/ui/MainWindow.cpp
+)
+target_link_libraries(layout_regression_test PRIVATE
+    sketchcad_gui
+    sketchcad_core
+    sketchcad_dwgbridge
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::PrintSupport
+    Qt6::Concurrent)
+target_include_directories(layout_regression_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include
+    ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_compile_options(layout_regression_test PRIVATE -Wall -Wextra)
+
+# 界面布局回归测试注册到 CTest（离屏平台，无需显示服务）。
+# 断言：关闭「合规检查」面板后，AI 助手底部输入行仍完整落在右栏视口内；
+#       右栏各 tab 页的控件均不溢出容器。
+enable_testing()
+add_test(NAME layout_regression
+         COMMAND layout_regression_test)
+set_tests_properties(layout_regression PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # ---- 双模式运行：SketchCAD 本体作为动态库被外部宿主加载 --------------------
 # SketchCAD.exe（上方）保持独立运行能力不变；本目标复用同一组静态库，额外导出

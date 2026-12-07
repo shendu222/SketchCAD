@@ -1,5 +1,7 @@
 # ===== 构建产物 =====
-build/
+build*
+# 例外：build.sh 是源码构建脚本，需保留跟踪
+!build.sh
 *.ninja_log
 *.ninja_deps
 

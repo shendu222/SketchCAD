@@ -66,9 +66,9 @@ public:
     static QString defaultConfigPath();
     // 默认 SQLite 数据库文件路径（~/SketchCAD/sketchcad_drawings.db），供 connect() 与测试连接共用
     static QString defaultDbPath();
-    // 读取配置文件并应用到连接信息；文件不存在/损坏则返回 false，调用方回落默认 SQLite 路径。
+    // 从统一配置管理器读取 drawing 段并应用到连接信息；配置缺失/损坏时返回 false 并回落安全默认。
     bool loadConfigFromFile(const QString& path = defaultConfigPath());
-    // 将当前连接信息写入配置文件（QSaveFile 原子写，失败返回 false 并置 lastError_）。
+    // 将当前连接信息写回统一配置管理器的 drawing 段并落盘（不影响 collab 段）。
     bool saveConfigToFile(const QString& path = defaultConfigPath());
 
     // 断开当前连接（供重新配置后重连；不影响配置与文件）。

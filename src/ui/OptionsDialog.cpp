@@ -2,7 +2,10 @@
 #include "OptionsDialog.h"
 
 #include "core/AppSettings.h"
+#include "core/DbConfigManager.h"
 #include "core/DrawingDb.h"
+#include "collab/CollabFeatureSwitch.h"
+#include "collab/CollabRuntimeConfig.h"
 
 #include <QTreeWidget>
 #include <QStackedWidget>
@@ -83,6 +86,7 @@ OptionsDialog::OptionsDialog(AppSettings* settings, QWidget* parent)
     addPage(SketchCAD::I18n::t(tr("隐私")),     buildPrivacyPage());
     addPage(SketchCAD::I18n::t(tr("数据库")),   buildDatabasePage());
     addPage(SketchCAD::I18n::t(tr("AI 助手")),  buildAiPage());
+    addPage(SketchCAD::I18n::t(tr("协同设计")), buildCollabPage());
 
     connect(catTree_, &QTreeWidget::currentItemChanged, this,
             [this](QTreeWidgetItem* cur, QTreeWidgetItem*) {
@@ -101,6 +105,19 @@ OptionsDialog::OptionsDialog(AppSettings* settings, QWidget* parent)
 
     loadWidgets();
     loadDbPage();
+    loadCollabPage();
+}
+
+void OptionsDialog::selectPage(const QString& title) {
+    if (!catTree_) return;
+    for (int i = 0; i < catTree_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem* item = catTree_->topLevelItem(i);
+        if (item && item->text(0) == title) {
+            catTree_->setCurrentItem(item);
+            pages_->setCurrentIndex(i);
+            return;
+        }
+    }
 }
 
 // ---- 页面构建 ----
@@ -706,6 +723,128 @@ void OptionsDialog::onResetDefaults() {
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (ret != QMessageBox::Yes) return;
     loadWidgetsFromDefaults();
+}
+
+// ---- 协同设计（配置保存至 config/collab_adapter.json + 统一数据库配置 collab 段）----
+
+QWidget* OptionsDialog::buildCollabPage() {
+    auto* form = new QFormLayout();
+
+    collabEnableChk_ = new QCheckBox(SketchCAD::I18n::t(tr("启用协同功能（默认关闭，关闭时不加载协同适配器、不发起网络请求）")), this);
+    form->addRow(collabEnableChk_);
+
+    auto* apiGroup = new QGroupBox(SketchCAD::I18n::t(tr("协同服务连接")), this);
+    auto* af = new QFormLayout(apiGroup);
+    collabApiEdit_ = new QLineEdit(apiGroup);
+    collabApiEdit_->setPlaceholderText(SketchCAD::I18n::t(tr("如 http://127.0.0.1:18080")));
+    collabUserEdit_ = new QLineEdit(apiGroup);
+    collabPassEdit_ = new QLineEdit(apiGroup);
+    collabPassEdit_->setEchoMode(QLineEdit::Password);
+    collabClientEdit_ = new QLineEdit(apiGroup);
+    collabDrawingEdit_ = new QLineEdit(apiGroup);
+    collabSessionEdit_ = new QLineEdit(apiGroup);
+    af->addRow(SketchCAD::I18n::t(tr("服务地址：")), collabApiEdit_);
+    af->addRow(SketchCAD::I18n::t(tr("用户名：")), collabUserEdit_);
+    af->addRow(SketchCAD::I18n::t(tr("密码：")), collabPassEdit_);
+    af->addRow(SketchCAD::I18n::t(tr("客户端 ID：")), collabClientEdit_);
+    af->addRow(SketchCAD::I18n::t(tr("图纸 ID：")), collabDrawingEdit_);
+    af->addRow(SketchCAD::I18n::t(tr("会话 ID：")), collabSessionEdit_);
+    form->addRow(apiGroup);
+
+    auto* dbGroup = new QGroupBox(SketchCAD::I18n::t(tr("协同工作数据库（与图纸库独立配置）")), this);
+    auto* df = new QFormLayout(dbGroup);
+    collabDbEnableChk_ = new QCheckBox(SketchCAD::I18n::t(tr("启用协同数据库（认证/会话/版本/审计）")), dbGroup);
+    df->addRow(collabDbEnableChk_);
+    collabDbHostEdit_ = new QLineEdit(dbGroup);
+    collabDbPortEdit_ = new QLineEdit(dbGroup);
+    collabDbPortEdit_->setText(QStringLiteral("3306"));
+    collabDbPortEdit_->setFixedWidth(90);
+    collabDbNameEdit_ = new QLineEdit(dbGroup);
+    collabDbUserEdit_ = new QLineEdit(dbGroup);
+    collabDbPassEdit_ = new QLineEdit(dbGroup);
+    collabDbPassEdit_->setEchoMode(QLineEdit::Password);
+    df->addRow(SketchCAD::I18n::t(tr("服务器地址：")), collabDbHostEdit_);
+    df->addRow(SketchCAD::I18n::t(tr("端口：")), collabDbPortEdit_);
+    df->addRow(SketchCAD::I18n::t(tr("数据库名：")), collabDbNameEdit_);
+    df->addRow(SketchCAD::I18n::t(tr("用户名：")), collabDbUserEdit_);
+    df->addRow(SketchCAD::I18n::t(tr("密码：")), collabDbPassEdit_);
+    form->addRow(dbGroup);
+
+    collabSaveBtn_ = new QPushButton(SketchCAD::I18n::t(tr("保存协同配置")), this);
+    form->addRow(collabSaveBtn_);
+    connect(collabSaveBtn_, &QPushButton::clicked, this, &OptionsDialog::onCollabSave);
+
+    auto* hint = new QLabel(SketchCAD::I18n::t(tr(
+        "协同 API 配置保存至 config/collab_adapter.json；协同数据库配置保存至 ~/SketchCAD/db_config.json 的 collab 段。\n"
+        "协同开关重启后生效；数据库配置保存后后端重连即生效。")), this);
+    hint->setWordWrap(true);
+    hint->setStyleSheet(QStringLiteral("color: gray;"));
+    form->addRow(QString(), hint);
+
+    auto* inner = new QWidget(this);
+    inner->setLayout(form);
+    return formWrap(inner);
+}
+
+void OptionsDialog::loadCollabPage() {
+    const std::string path = sketchcad::collab::CollabFeatureSwitch::DefaultConfig;
+    const auto cfg = sketchcad::collab::CollabRuntimeConfigLoader::load(path);
+    collabEnableChk_->setChecked(cfg.enabled);
+    collabApiEdit_->setText(QString::fromStdString(cfg.apiBaseUrl));
+    collabUserEdit_->setText(QString::fromStdString(cfg.username));
+    collabPassEdit_->setText(QString::fromStdString(cfg.password));
+    collabClientEdit_->setText(QString::fromStdString(cfg.clientId));
+    collabDrawingEdit_->setText(QString::fromStdString(cfg.drawingId));
+    collabSessionEdit_->setText(QString::fromStdString(cfg.sessionId));
+
+    DbConfigManager* m = DbConfigManager::instance();
+    m->load();
+    const DbConnectionConfig& c = m->collab();
+    collabDbEnableChk_->setChecked(c.enabled);
+    collabDbHostEdit_->setText(c.host);
+    collabDbPortEdit_->setText(QString::number(c.port));
+    collabDbNameEdit_->setText(c.dbName);
+    collabDbUserEdit_->setText(c.user);
+    collabDbPassEdit_->setText(c.pass);
+}
+
+void OptionsDialog::onCollabSave() {
+    using namespace sketchcad::collab;
+    const std::string path = CollabFeatureSwitch::DefaultConfig;
+    CollabRuntimeConfig cfg = CollabRuntimeConfigLoader::load(path);
+    cfg.enabled = collabEnableChk_->isChecked();
+    cfg.mode = cfg.enabled ? "http" : "disabled";
+    cfg.apiBaseUrl = collabApiEdit_->text().trimmed().toStdString();
+    cfg.username = collabUserEdit_->text().trimmed().toStdString();
+    cfg.password = collabPassEdit_->text().toStdString();
+    cfg.clientId = collabClientEdit_->text().trimmed().toStdString();
+    cfg.drawingId = collabDrawingEdit_->text().trimmed().toStdString();
+    cfg.sessionId = collabSessionEdit_->text().trimmed().toStdString();
+
+    bool ok = CollabRuntimeConfigLoader::save(path, cfg);
+    // 协同数据库段写入统一配置
+    DbConfigManager* m = DbConfigManager::instance();
+    m->load();
+    DbConnectionConfig db = m->collab();
+    db.enabled = collabDbEnableChk_->isChecked();
+    db.driver = QStringLiteral("QMYSQL");
+    db.host = collabDbHostEdit_->text().trimmed();
+    db.port = collabDbPortEdit_->text().toInt();
+    if (db.port <= 0) db.port = 3306;
+    db.dbName = collabDbNameEdit_->text().trimmed();
+    db.user = collabDbUserEdit_->text();
+    db.pass = collabDbPassEdit_->text();
+    m->setCollab(db);
+    ok = m->save() && ok;
+
+    if (ok) {
+        QMessageBox::information(this, SketchCAD::I18n::t(tr("协同配置")),
+            SketchCAD::I18n::t(tr("协同配置已保存。协同开关重启后生效，数据库配置已同步。")));
+    } else {
+        QMessageBox::warning(this, SketchCAD::I18n::t(tr("协同配置")),
+            SketchCAD::I18n::t(tr("协同配置写入失败，请检查配置文件权限。")));
+    }
+    loadCollabPage();
 }
 
 } // namespace SketchCAD

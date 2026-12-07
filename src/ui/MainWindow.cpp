@@ -59,6 +59,7 @@
 #include "ui/NewDrawingDialog.h"
 #include "ui/DbDrawingsDialog.h"   // 数据库绘图记录/模板对话框
 #include "ui/DbConfigDialog.h"     // 数据库配置对话框（连接信息 → 本地配置文件）
+#include "core/DbConfigManager.h"   // 统一数据库配置（图纸库 + 协同库）
 #include "core/DrawingDb.h"        // 绘图数据库存储层（启动静默连接；失败降级纯文件存储）
 #include <QTemporaryFile>
 #include <QFile>
@@ -159,6 +160,7 @@
 #include <QSet>
 #include <QKeySequence>
 #include <QDockWidget>
+#include <QTabWidget>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QFileDialog>
@@ -1137,14 +1139,61 @@ void MainWindow::applyResponsiveLayout() {
     resizeDocks({bomDock_, propDock_},
                 {UiMetrics::leftDockWidth(density), UiMetrics::rightDockWidth(density)},
                 Qt::Horizontal);
-    resizeDocks({bomDock_, elemDock_, layerDock_},
-                {UiMetrics::leftDockVertical() / 2, UiMetrics::leftDockVertical() / 3,
-                 UiMetrics::leftDockVertical() / 6},
-                Qt::Vertical);
-    resizeDocks({propDock_, constraintDock_, logDock_},
-                {UiMetrics::rightDockVertical() * 2 / 5, UiMetrics::rightDockVertical() / 4,
-                 UiMetrics::rightDockVertical() * 7 / 20},
-                Qt::Vertical);
+    // 左栏已折叠为 tab，不再按三行分配垂直高度。
+    // 右栏垂直分配按「当前可见的 dock」动态计算（见 applyRightDockLayout）。
+    applyRightDockLayout();
+}
+
+// 右栏垂直布局：把右栏可用高度按权重分配给当前可见的右栏 dock。
+//
+// 背景：右栏由属性/AI/协同 tab（propDock_）、约束栏、执行信息、合规检查四个 dock
+// 纵向堆叠。此前用固定比例 {320,200,280} 分配给前三个，compliance 面板关闭后
+// 空间让出但比例不重算，propDock_ 被压扁——AI 助手底部输入行（发送/停止）溢出视口。
+//
+// 规则：
+//   1) 只统计可见的右栏 dock，隐藏的（已关闭）不占配额；
+//   2) 权重：属性/AI/协同 2.5、约束栏 1、执行信息 1.5、合规检查 1.5；
+//   3) 每个 dock 另有最小高度，保证底部控件（AI 输入行、按钮组）始终在视口内；
+//   4) 可见 dock 只有一个时占满整个右栏高度。
+void MainWindow::applyRightDockLayout() {
+    if (!propDock_) return;
+
+    struct Item { QDockWidget* dock; int weight; int minHeight; };
+    const Item items[] = {
+        { propDock_,      25, 260 },   // 属性/AI/协同 tab：AI 面板底部输入行需要最小高度
+        { constraintDock_, 10, 120 },  // 约束栏
+        { logDock_,       15, 120 },   // 执行信息
+        { standardsDock_, 15, 120 },   // 合规检查
+    };
+
+    QList<QDockWidget*> visible;
+    QList<int> sizes;
+    int totalWeight = 0;
+    for (const auto& it : items) {
+        if (!it.dock || !it.dock->isVisible()) continue;
+        visible << it.dock;
+        sizes   << it.weight;
+        totalWeight += it.weight;
+    }
+    if (visible.isEmpty()) return;
+
+    // 右栏实际可用高度：取中央画布高度作为近似（画布与右栏同高），
+    // 减去 dock 标题栏开销，避免分配值超过实际空间。
+    const int available = qMax(240, centralWidget() ? centralWidget()->height() : height());
+    QList<int> pixels;
+    for (int w : sizes) {
+        const int px = qMax(1, available * w / qMax(1, totalWeight));
+        pixels << px;
+    }
+    // resizeDocks 的分配是相对比例，Qt 会再按实际可用空间归一化。
+    resizeDocks(visible, pixels, Qt::Vertical);
+
+    // 最小高度兜底：保证属性/AI tab 区不被压到低于 AI 输入行所需高度。
+    for (const auto& it : items) {
+        if (!it.dock || !it.dock->isVisible()) continue;
+        if (it.dock->minimumHeight() < it.minHeight)
+            it.dock->setMinimumHeight(it.minHeight);
+    }
 }
 
 // 预设色板：工具条下拉与菜单子项共用同一份定义
@@ -1287,6 +1336,28 @@ void MainWindow::changeEvent(QEvent* event) {
 void MainWindow::openCommandPalette() {
     CommandPaletteDialog dlg(interp_, s_recentPersistEnabled ? appSettings_ : nullptr, this);
     dlg.exec();
+}
+
+// 恢复/打开 AI 助手面板。
+// AI 助手与属性面板、协同设计共用右侧 dock 的 tab 容器：关闭 dock 只是隐藏、不销毁，
+// 因此这里“显示 dock + 切到 AI 页 + 聚焦输入”即可随时重开；可重复调用，
+// 不依赖面板当前是否可见，也不影响同一 dock 内其它 tab。
+void MainWindow::showAiPanel() {
+    if (!aiPanel_) return;
+    if (propDock_) {
+        if (propDock_->isMinimized()) propDock_->showNormal();
+        else propDock_->show();
+        propDock_->raise();
+        propDock_->activateWindow();   // 从其它窗口切回时也能立即输入
+    }
+    if (rightTabs_) {
+        const int idx = rightTabs_->indexOf(aiPanel_);
+        if (idx >= 0) rightTabs_->setCurrentIndex(idx);
+    }
+    // 右栏可见 dock 集合可能已变化（如刚关闭过合规检查面板），
+    // 先重算垂直分配，确保属性/AI/协同 tab 区拿到足够高度、底部输入行在视口内。
+    applyRightDockLayout();
+    aiPanel_->focusInput();
 }
 
 // ---- 快捷键冲突自检：菜单动作（递归收集）+ 全局 QShortcut，重复绑定 warn 提示 ----
@@ -1486,7 +1557,13 @@ void MainWindow::buildMenu() {
     //       ④ 模板：保存图纸尺寸参数，套用「相同形状、不同尺寸」。
     QMenu* dbm = new QMenu(SketchCAD::I18n::t(tr("数据库(&D)")), this);
     dbm->setObjectName("menuDatabase");
-    mk(dbm, SketchCAD::I18n::t(tr("数据库配置...")), QKeySequence(), [this] { onShowDbConfig(); });
+    mk(dbm, SketchCAD::I18n::t(tr("数据库配置...")), QKeySequence(), [this] {
+        // 统一入口：所有配置集中在【工具 > 选项】，直接定位到数据库分类页。
+        OptionsDialog dlg(appSettings_, this);
+        connect(&dlg, &OptionsDialog::databaseConfigChanged, this, [this] { updateDbStatus(); });
+        dlg.selectPage(SketchCAD::I18n::t(QString::fromUtf8("数据库")));
+        dlg.exec();
+    });
     dbm->addSeparator();
     dbActRecords_ = mk(dbm, SketchCAD::I18n::t(tr("绘图记录...")), QKeySequence(), [this] { onShowDbDrawings(); });
     dbActSaveDb_  = mk(dbm, SketchCAD::I18n::t(tr("保存当前图纸到数据库...")), QKeySequence(), [this] {
@@ -1998,8 +2075,12 @@ void MainWindow::buildMenu() {
 
     // ---- 工具与分解 ----
     mk(mod, SketchCAD::I18n::t(QString::fromUtf8("属性...")), QKeySequence(), [this] {
-        // 切到属性面板：仅显示属性 dock
+        // 切到属性面板：显示右侧 tab dock 并定位到「属性面板」页
         if (propDock_) propDock_->show();
+        if (rightTabs_ && propPanel_) {
+            const int idx = rightTabs_->indexOf(propPanel_);
+            if (idx >= 0) rightTabs_->setCurrentIndex(idx);
+        }
         model_->log(SketchCAD::I18n::t(QString::fromUtf8("属性面板已显示（编辑当前选中）")), "info");
     })->setIcon(icons::make("properties"));
     mk(mod, SketchCAD::I18n::t(QString::fromUtf8("属性模板...")), QKeySequence(), [this] {
@@ -2247,23 +2328,42 @@ void MainWindow::buildMenu() {
     QMenu* panels = new QMenu(SketchCAD::I18n::t(tr("面板")), this);
     panels->setIcon(icons::make("panel"));
     panels->addAction(bomDock_->toggleViewAction());
-    panels->addAction(elemDock_->toggleViewAction());
-    panels->addAction(layerDock_->toggleViewAction());
+    // 图元面板/图层/BOM树 已在左侧 tab 中，菜单提供快速跳转页动作。
+    if (leftTabs_) {
+        for (int i = 0; i < leftTabs_->count(); ++i) {
+            panels->addAction(leftTabs_->tabText(i), this, [this, i] {
+                if (leftTabs_) { leftTabs_->setCurrentIndex(i); bomDock_->show(); bomDock_->raise(); }
+            });
+        }
+    }
     panels->addAction(propDock_->toggleViewAction());
+    // 属性/AI助手/协同设计 已在右侧 tab 中，菜单提供快速跳转页动作。
+    // （AI 助手使用 showAiPanel()，确保因 dock 被关闭而隐藏后仍可重开并聚焦输入）
+    if (rightTabs_) {
+        for (int i = 0; i < rightTabs_->count(); ++i) {
+            QWidget* page = rightTabs_->widget(i);
+            panels->addAction(rightTabs_->tabText(i), this, [this, i, page] {
+                if (!rightTabs_) return;
+                if (page == aiPanel_) { showAiPanel(); return; }
+                rightTabs_->setCurrentIndex(i);
+                if (propDock_) { propDock_->show(); propDock_->raise(); }
+            });
+        }
+    }
     panels->addAction(logDock_->toggleViewAction());
     panels->addAction(cmdDock_->toggleViewAction());
     panels->addAction(designDock_->toggleViewAction());
-    panels->addAction(aiDock_->toggleViewAction());
     panels->addAction(standardsDock_->toggleViewAction());
-    if (collabDock_) panels->addAction(collabDock_->toggleViewAction());
     panels->addSeparator();
     if (toolbar_)  panels->addAction(toolbar_->toggleViewAction());
     if (toolbar2_) panels->addAction(toolbar2_->toggleViewAction());
     panels->addSeparator();
     panels->addAction(SketchCAD::I18n::t(QString::fromUtf8("全部显示")), this, [this] {
-        for (auto* d : {bomDock_, elemDock_, propDock_, logDock_, cmdDock_, layerDock_, standardsDock_}) d->show();
+        for (auto* d : {bomDock_, propDock_, logDock_, cmdDock_, constraintDock_, standardsDock_}) d->show();
         if (toolbar_)  toolbar_->show();
         if (toolbar2_) toolbar2_->show();
+        // 全部恢复后按新的可见集合重算右栏垂直分配，避免某个面板被压扁。
+        applyRightDockLayout();
         model_->log(SketchCAD::I18n::t(QString::fromUtf8("已恢复全部面板")));
     });
     v->addMenu(panels);
@@ -2472,16 +2572,9 @@ void MainWindow::buildMenu() {
         ->setIcon(icons::lineStyleIcon(LineStyle::DashDot));
     mk(tools, SketchCAD::I18n::t(QString::fromUtf8("特性(&P)...")), QKeySequence(), [this] { interp_->execute("properties"); })
         ->setIcon(icons::make("properties"));
-    // ---- AI 自然语言助手：唤起对话面板 ----
-    // aiDock_ 初始隐藏；只 show 子控件（AiAssistantPanel）不会让隐藏的 QDockWidget
-    // 变为可见，必须先显示 dock 本身，否则首次按 Ctrl+Shift+A 会「点了没反应」。
+    // ---- AI 自然语言助手：恢复/打开「AI 助手」tab 并聚焦输入（可多次重入） ----
     mk(tools, SketchCAD::I18n::t(QString::fromUtf8("AI 助手(&A)...")), QKeySequence("Ctrl+Shift+A"), [this] {
-        if (!aiDock_ || !aiPanel_) return;
-        if (!aiDock_->isVisible()) {
-            aiDock_->show();
-            aiDock_->raise();
-        }
-        aiPanel_->focusInput();
+        showAiPanel();
     });
     bar->addMenu(tools);
 
@@ -4382,15 +4475,12 @@ void MainWindow::syncLineStyleWidgets(int styleIdx) {
 void MainWindow::buildDocks() {
     bomDock_ = new QDockWidget(SketchCAD::I18n::t(QString::fromUtf8("BOM 树")), this);
     bomDock_->setObjectName("dockBom");
-    bomDock_->setWidget(bom_);
 
     elemDock_ = new QDockWidget(SketchCAD::I18n::t(QString::fromUtf8("图元面板")), this);
     elemDock_->setObjectName("dockElement");
-    elemDock_->setWidget(elemPanel_);
 
     propDock_ = new QDockWidget(SketchCAD::I18n::t(QString::fromUtf8("属性面板")), this);
     propDock_->setObjectName("dockProperty");
-    propDock_->setWidget(propPanel_);
     // 点选图元会 show/raise 本面板；禁止激活以免抢走画布焦点，导致 Del 变成改属性文本。
     propDock_->setAttribute(Qt::WA_ShowWithoutActivating);
 
@@ -4468,14 +4558,30 @@ void MainWindow::buildDocks() {
         collabDock_ = new QDockWidget(
             SketchCAD::I18n::t(QString::fromUtf8("协同")), this);
         collabDock_->setObjectName("dockCollab");
-        collabDock_->setWidget(collabPanel_);
     }
 
-    // 左栏：上 BOM 树 / 中 图元面板 / 下 图层
+    // ---- 模块化标签页：同栏多个面板折叠为一个 dock，节省版面 ----
+    // 左栏：BOM树 / 图元面板 / 图层 三个页共用一个 dock。
+    leftTabs_ = new QTabWidget(bomDock_);
+    leftTabs_->setObjectName(QStringLiteral("leftPanelTabs"));
+    leftTabs_->addTab(bom_, SketchCAD::I18n::t(QString::fromUtf8("BOM 树")));
+    leftTabs_->addTab(elemPanel_, SketchCAD::I18n::t(QString::fromUtf8("图元面板")));
+    if (layerPanel_) leftTabs_->addTab(layerPanel_, SketchCAD::I18n::t(QString::fromUtf8("图层")));
+    leftTabs_->setCurrentIndex(0);
+    bomDock_->setWidget(leftTabs_);
+
+    // 右栏：属性面板 / AI助手 / 协同设计 三个页共用一个 dock。
+    rightTabs_ = new QTabWidget(propDock_);
+    rightTabs_->setObjectName(QStringLiteral("rightPanelTabs"));
+    rightTabs_->addTab(propPanel_, SketchCAD::I18n::t(QString::fromUtf8("属性面板")));
+    if (aiPanel_) rightTabs_->addTab(aiPanel_, SketchCAD::I18n::t(QString::fromUtf8("AI 助手")));
+    if (collabPanel_) rightTabs_->addTab(collabPanel_, SketchCAD::I18n::t(QString::fromUtf8("协同设计")));
+    rightTabs_->setCurrentIndex(0);
+    propDock_->setWidget(rightTabs_);
+
+    // 左栏：单一模块化 dock（BOM树/图元/图层 通过 tab 切换）
     addDockWidget(Qt::LeftDockWidgetArea, bomDock_);
-    splitDockWidget(bomDock_, elemDock_, Qt::Vertical);
-    splitDockWidget(elemDock_, layerDock_, Qt::Vertical);
-    // 右栏：上 属性面板 / 中 约束栏 / 下 执行信息
+    // 右栏：属性/AI/协同 tab dock + 约束栏 / 执行信息
     addDockWidget(Qt::RightDockWidgetArea, propDock_);
     splitDockWidget(propDock_, constraintDock_, Qt::Vertical);
     splitDockWidget(constraintDock_, logDock_, Qt::Vertical);
@@ -4484,34 +4590,35 @@ void MainWindow::buildDocks() {
     splitDockWidget(logDock_, standardsDock_, Qt::Vertical);
     // 设计中心：右侧独立停靠（初始隐藏，可从「视图 > 面板」勾出）
     addDockWidget(Qt::RightDockWidgetArea, designDock_);
-    // AI 助手：右侧独立停靠（初始隐藏，同上）
-    addDockWidget(Qt::RightDockWidgetArea, aiDock_);
-    if (collabDock_) addDockWidget(Qt::RightDockWidgetArea, collabDock_);
-    // 底部：命令行
+    // AI助手/协同设计已并入右侧 tab（不再单独停靠）；底部：命令行
     addDockWidget(Qt::BottomDockWidgetArea, cmdDock_);
 
-    // 全部面板可拖拽移动、浮动、关闭（关闭后可从「视图 > 面板」重新勾选显示）
-    for (auto* d : {bomDock_, elemDock_, propDock_, logDock_, cmdDock_, layerDock_, constraintDock_, designDock_, aiDock_, standardsDock_})
+    // 实际停靠的面板可拖拽移动、浮动、关闭。
+    for (auto* d : {bomDock_, propDock_, logDock_, cmdDock_, constraintDock_, designDock_, standardsDock_})
         d->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable |
                        QDockWidget::DockWidgetFloatable);
-    if (collabDock_) {
-        collabDock_->setFeatures(QDockWidget::DockWidgetMovable |
-                                 QDockWidget::DockWidgetClosable |
-                                 QDockWidget::DockWidgetFloatable);
-        collabDock_->setVisible(false);  // 启用协同时默认隐藏，从「视图 > 面板」勾出
-    }
     designDock_->setVisible(false);   // 初始隐藏，按需勾出（避免首次启动过于拥挤）
-    aiDock_->setVisible(false);       // 初始隐藏（同上）
+
+    // 右栏 dock 显隐变化时重算右栏垂直分配：
+    // 关闭合规检查面板后，属性/AI/协同 tab 区立即拿回让出的空间（AI 输入行不再被挤出视口）；
+    // 反之打开合规检查面板时也按新可见集合重新按权重分配。
+    // 用 queued 触发避免在 dock 布局尚未收敛时重排造成递归抖动。
+    for (auto* d : {propDock_, constraintDock_, logDock_, standardsDock_}) {
+        if (!d) continue;
+        connect(d, &QDockWidget::visibilityChanged, this,
+                [this](bool) { QTimer::singleShot(0, this, [this] { applyRightDockLayout(); }); });
+    }
 
     // 初始分栏比例按屏幕密度取值：窄屏收窄左右栏，把视觉重心留给中央画布。
     const auto dockDensity = ui::UiMetrics::screenDensity();
     resizeDocks({bomDock_, propDock_},
                 {ui::UiMetrics::leftDockWidth(dockDensity),
                  ui::UiMetrics::rightDockWidth(dockDensity)}, Qt::Horizontal);
-    resizeDocks({bomDock_, elemDock_, layerDock_},
-                {300, 200, 160}, Qt::Vertical);
-    resizeDocks({propDock_, constraintDock_, logDock_},
-                {320, 200, 280}, Qt::Vertical);
+    // 左栏三个面板已折叠为 tab，无需再按三行分配垂直高度。
+    // 右栏垂直分配交给 applyRightDockLayout()：它在 dock 显隐变化时按「当前可见的
+    // 右栏 dock」重新按比例分配，因此关闭合规检查面板后，属性/AI/协同 tab 区
+    // 能拿回被让出的空间，不会被压扁到看不见底部输入行。
+    applyRightDockLayout();
 
     // 设计中心：双击块 → 在视图中心插入引用（外部块已由面板并入本图块表）
     connect(designPanel_, &DesignCenterPanel::insertBlockRequested,
@@ -5525,6 +5632,9 @@ void MainWindow::onShowDbDrawings() {
 void MainWindow::onShowDbConfig() {
     if (!dbCfgDlg_) {
         dbCfgDlg_ = new DbConfigDialog(this);
+        // 统一配置已由对话框原子落盘；此处只负责重连与状态刷新。
+        connect(dbCfgDlg_, &DbConfigDialog::configApplied,
+                this, &MainWindow::onDbConfigApplied);
         connect(dbCfgDlg_, &DbConfigDialog::configAccepted,
                 this, &MainWindow::onDbConfigAccepted);
     }
@@ -5534,25 +5644,29 @@ void MainWindow::onShowDbConfig() {
     dbCfgDlg_->activateWindow();
 }
 
+void MainWindow::onDbConfigApplied() {
+    // 统一配置已保存：关闭旧连接并按新参数重连图纸库。
+    DrawingDb* db = DrawingDb::instance();
+    db->closeConnection();
+    db->loadConfigFromFile();   // 从 DbConfigManager 取最新 drawing 段
+    try { db->connect(); } catch (...) { /* connect 内部静默置失败态 */ }
+    model_->log(SketchCAD::I18n::t(QString::fromUtf8("数据库配置已保存并重连：%1"))
+                    .arg(DbConfigManager::defaultConfigPath()), QStringLiteral("info"));
+    if (!db->isConnected()) {
+        model_->log(SketchCAD::I18n::t(QString::fromUtf8("图纸库连接失败，已降级为文件存储：%1"))
+                        .arg(db->lastError()), QStringLiteral("warn"));
+    }
+    updateDbStatus();
+    if (dbDlg_) dbDlg_->refresh();
+}
+
 void MainWindow::onDbConfigAccepted(const QString& driver, const QString& dbPath,
                                     const QString& host, const QString& dbName,
                                     const QString& user, const QString& pass, int port) {
-    DrawingDb* db = DrawingDb::instance();
-    db->closeConnection();                                 // 断开旧连接，准备按新配置重连
-    db->setConnectionInfo(driver, dbPath, host, dbName, user, pass);
-    db->setPort(port);
-    // 无论连接是否成功，都先把配置落到本地文件（启动即按此输入）
-    if (!db->saveConfigToFile()) {
-        model_->log(SketchCAD::I18n::t(QString::fromUtf8("数据库配置已应用，但写入配置文件失败：%1")).arg(db->lastError()),
-                    QStringLiteral("warn"));
-    } else {
-        model_->log(SketchCAD::I18n::t(QString::fromUtf8("数据库配置已保存到：%1")).arg(DrawingDb::defaultConfigPath()),
-                    QStringLiteral("info"));
-    }
-    // 尝试按新配置连接；失败静默降级（状态栏/菜单可用态会随之刷新）
-    try { db->connect(); } catch (...) { /* connect 内部已静默置失败态 */ }
-    updateDbStatus();
-    if (dbDlg_) dbDlg_->refresh();
+    Q_UNUSED(driver); Q_UNUSED(dbPath); Q_UNUSED(host);
+    Q_UNUSED(dbName); Q_UNUSED(user); Q_UNUSED(pass); Q_UNUSED(port);
+    // 兼容旧信号：配置已在 onAccepted 统一落盘，这里只做一次同步重连。
+    onDbConfigApplied();
 }
 
 void MainWindow::saveCurrentToDatabase(const QString& name) {

@@ -1,5 +1,0 @@
-D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-server/CMakeFiles/sketchcad_server_contract.dir
-D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-server/CMakeFiles/server_contract_test.dir
-D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-server/CMakeFiles/test.dir
-D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-server/CMakeFiles/edit_cache.dir
-D:/01-CAD/02-avticationCAD/sketch-cad-cpp/build-tests-server/CMakeFiles/rebuild_cache.dir

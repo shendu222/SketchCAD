@@ -3499,6 +3499,13 @@ zoom <倍率>	zoom <factor>
 ：请点选要标注的图元	: Please click the entity to dimension
 ；退回逐图元统计：	; falling back to per-entity statistics:
 ？输入 help 查看全部）	? Type help to view all)
+功能尚未实现	Feature not implemented
+无操作权限	No permission for this operation
+版本冲突，请重新加载后再试	Version conflict. Please reload and try again.
+对象不存在	Object not found
+网络错误，请检查连接后重试	Network error. Please check your connection and retry.
+服务内部错误	Internal server error
+未知错误	Unknown error
 )I18N_DICT_END";
 
 const char* const kTermData = R"I18N_DICT_END(

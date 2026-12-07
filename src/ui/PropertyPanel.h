@@ -15,6 +15,9 @@ class QWidget;
 namespace SketchCAD {
 class SketchModel;
 
+// 标签列可收缩时的文本设置：全文存 _fullText，显示态按可用宽度省略。
+void setElidedLabel(QLabel* lb, const QString& text);
+
 // 右侧上方属性面板：动态显示选中图元属性，支持编辑与实时更新
 class PropertyPanel : public QWidget {
     Q_OBJECT
@@ -37,6 +40,8 @@ private:
     SketchModel* model_;
     int curId_ = -1;
     bool updating_ = false;
+    // 标签列可收缩：宽度变化时按新宽度重算省略号（全文存 _fullText）。
+    bool eventFilter(QObject* obj, QEvent* ev) override;
     QFormLayout* form_ = nullptr;
     QLabel *lId, *lType;
     QLineEdit *eName, *eLayer, *eText;

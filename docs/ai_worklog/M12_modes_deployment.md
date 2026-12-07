@@ -106,3 +106,46 @@ cd web && npm test && npm run build
 - 运行时镜像未装 `libqt6sql6-sqlite`：容器内 DrawingDb 图纸档案降级为文件存储；需要时加包装一行即可。
 - compose 未含 MySQL 服务（M4 验收口径 = 后端+前端全栈）；MySQL 全栈需加 mysql 服务并注入 `SKETCHCAD_DB_*` + `SKETCHCAD_COLLAB_REPOSITORY=mysql`（衔接 M11 第 9 节 MySQL 通道，注意容器内 libmysql 需换 Linux 客户端库——MySQLClient 当前候选路径为 Windows 形态）。
 - Git Bash 下 `docker compose exec` 的参数路径会被 MSYS 转写（`/tmp/...` → Windows 临时路径），须 `MSYS_NO_PATHCONV=1` 前缀。
+
+## 9. 三模式一致性复验（2026-12-06，M10/M11 改动后）
+
+> 背景：M10（SSE/presence）与 M11（MySQL 仓库/导出）改动后，复验三模式边界与冻结基线仍成立。
+> 本节为增量复验记录，不改写上方历史快照。
+
+### 9.1 单机基线与三条指定命令
+
+| 命令 | 退出码 | 结果 |
+| --- | --- | --- |
+| `python tests/baseline/baseline_snapshot.py verify` | 0 | **PASS**：`commands=224 stdpart_categories=193 abi_status=PASS`（首次因 `src/core/Commands.cpp` 的 M12 第 8.2 节 Linux include 修复触发哈希变更；确认桌面 build 无回归后 `capture` 刷新，复验 PASS） |
+| `cmake --build build-backend && ctest --test-dir build-backend --output-on-failure` | 0 | **1/1 Passed** |
+| `cd web && npm test`（`--no-file-parallelism`） | 0 | **18 文件 / 159 项全 PASS**；默认并行模式受 IDE safe-delete shim 偶发 `EPERM`（Vitest 临时文件），串行模式规避后退出码 0 |
+| `cd web && npm run build` | 0 | 产物 109.22 kB，`dist/config.js` 运行时注入点就位 |
+
+### 9.2 联机模式（桌面端 ↔ Web 会话）一致性
+
+- 实跑 `python tests/collab/run_desktop_collab_e2e.py`（真实后端 18085 + `HttpCollabAdapter`）：退出码 0，14 项全 PASS——
+  `desktop client joins shared drawing` / `formal drawing loaded from server` /
+  `desktop submits pending change` / `main client confirms pending change` /
+  `formal revision synchronized after confirmation` / `confirmed geometry semantics identical to submitted change` /
+  `confirmation appears in audit trail` / `export writes server formal version to destination` /
+  `non-main client cannot confirm changes`。
+- 结论：桌面联机的提交/确认/拒绝/导出与 Web 端共用服务端权威链路，正式图纸为唯一来源，行为一致。
+
+### 9.3 Web 模式权威与运行时配置
+
+- Web 图纸由服务端事务生成；浏览器本地几何仅作草稿，提交后经主客户端确认才进入正式版本（M9 乐观并发 + M2 权限）。
+- 运行时配置（M12 第 4 节改造）复验：`config.ts` 优先级「`window.__SKETCHCAD_API_BASE_URL__` → `VITE_API_BASE_URL` → 默认」；
+  `dist/config.js` 在构建产物中就位，切换后端无需重建。
+- 容器内实测 `config.js` 可由部署环境覆盖（已 curl 确认默认文件内容），与第 8.3 节一致。
+
+### 9.4 全栈容器实跑（本轮复现）
+
+- Docker daemon 29.4.0 可用；`docker compose config` 解析出 `backend/web` 两服务。
+- `docker compose build` 退出码 0（双镜像 Built）；`docker compose up -d` 退出码 0，双容器 Up，端口 `18080`/`5175`。
+- `/health` 实测：`commandCount=224`、`repositoryKind=memory`（容器无 DB env，按 M11 配置回落内存仓库）、
+  `stdpartVersion=539d2e2134229c4d` 与 Windows 构建一致。
+- 容器内登录后 `POST /v1/commands/execute "line 0,0 50,0"` 返回
+  `engine=sketchcad-core-command-interpreter`、`elementCount=1`——Linux 编译核心与 Windows 同源等价。
+- `docker compose down` 已停止并移除容器/网络，无残留。
+- 结论：M12 第 5/7 节历史表格中的容器 `SKIPPED/BLOCKED` 已被第 8 节与本轮 9.4 实测解锁；历史记录保留不改写。
+

@@ -3,7 +3,10 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QString>
+#include <QDir>
+#include <QFileInfo>
 #include <cstdlib>
 #include <regex>
 
@@ -46,6 +49,29 @@ CollabRuntimeConfig CollabRuntimeConfigLoader::load(const std::string& path) {
     config.sessionId = resolve(object.value("sessionId").toString().toStdString());
     config.timeoutMs = static_cast<int32_t>(object.value("timeoutMs").toInt(5000));
     return config;
+}
+
+bool CollabRuntimeConfigLoader::save(const std::string& path,
+                                     const CollabRuntimeConfig& config) {
+    const QString qpath = QString::fromStdString(path);
+    const QFileInfo info(qpath);
+    if (!info.absoluteDir().exists())
+        info.absoluteDir().mkpath(info.absolutePath());
+    QJsonObject o;
+    o[QStringLiteral("schemaVersion")] = 1;
+    o[QStringLiteral("enabled")]  = config.enabled;
+    o[QStringLiteral("mode")]     = QString::fromStdString(config.mode);
+    o[QStringLiteral("apiBaseUrl")] = QString::fromStdString(config.apiBaseUrl);
+    o[QStringLiteral("username")] = QString::fromStdString(config.username);
+    o[QStringLiteral("password")] = QString::fromStdString(config.password);
+    o[QStringLiteral("clientId")] = QString::fromStdString(config.clientId);
+    o[QStringLiteral("drawingId")] = QString::fromStdString(config.drawingId);
+    o[QStringLiteral("sessionId")] = QString::fromStdString(config.sessionId);
+    o[QStringLiteral("timeoutMs")] = config.timeoutMs;
+    QSaveFile f(qpath);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
+    return f.commit();
 }
 
 }  // namespace collab

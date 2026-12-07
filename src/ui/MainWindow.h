@@ -97,6 +97,9 @@ private:
     QDockWidget*   standardsDock_ = nullptr;
     class CollabPanel* collabPanel_ = nullptr;    // P9-06 协同面板（仅启用协同时创建）
     QDockWidget* collabDock_ = nullptr;
+    // 模块化标签容器：左栏 BOM树/图元/图层，右栏 属性/AI助手/协同设计
+    class QTabWidget* leftTabs_ = nullptr;
+    class QTabWidget* rightTabs_ = nullptr;
     DesignCenterPanel* designPanel_;          // 设计中心面板（块表树 + 外部块库）
     StdPartTemplateDialog* stdTplDialog_ = nullptr; // 标准件模板库对话框（非模态，状态保留）
     class StdPartTemplatePanel* stdTplPanel_ = nullptr; // 对话框内嵌面板（供既有槽复用）
@@ -268,6 +271,7 @@ private:
     void runPackDrawings();                                    // P9
     void runBatchSign();                                       // P9
     void openCommandPalette();                // 命令面板（Ctrl+Shift+P）：模糊搜索 → Enter 执行
+    void showAiPanel();                       // 恢复/打开 AI 助手面板：显示右栏 dock、切到 AI 页、聚焦输入（可重入，关闭后均可再打开）
     void auditShortcutConflicts();            // 启动自检：扫描重复快捷键绑定，warn 日志提示
     // 崩溃可复现诊断包：启动提示 + 一键导出（打包/隐私逻辑在 core/DiagBundle 与 Telemetry）
     void maybeShowPrivacyNotice();            // 首启动一次性明示（遥测默认关/诊断包零外发）
@@ -322,6 +326,10 @@ private:
     void buildPolylineMenu(QMenu* m);        // 【折线】菜单：与附图 FreeCAD Polyline 菜单 10 项逐项一致
     void buildDocks();
     void connectSignals();
+    // 右栏垂直布局：按「当前可见的右栏 dock」重新分配高度。
+    // dock 显隐（关闭合规检查面板、隐藏约束栏等）时自动重算，
+    // 避免固定比例分配导致某个面板被压扁、底部控件溢出视口。
+    void applyRightDockLayout();
 
     // ---- 界面定制（CUIx + 命令别名，二次开发生态）----
     void initCui();                          // 注册内置 UI、载入默认别名/CUIx、首次应用
@@ -359,6 +367,7 @@ private:
     // 打开「数据库配置」对话框（编辑连接信息并保存到本地配置文件）
     void onShowDbConfig();
     // 配置对话框「确定」回传：应用连接信息 + 写配置文件 + 重连 + 刷新状态
+    void onDbConfigApplied();
     void onDbConfigAccepted(const QString& driver, const QString& dbPath,
                             const QString& host, const QString& dbName,
                             const QString& user, const QString& pass, int port);

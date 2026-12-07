@@ -34,6 +34,8 @@ class OptionsDialog : public QDialog {
     Q_OBJECT
 public:
     explicit OptionsDialog(AppSettings* settings, QWidget* parent = nullptr);
+    // 打开时定位到指定分类页（如"数据库"/"协同设计"），供菜单统一入口跳转
+    void selectPage(const QString& title);
 
 signals:
     // 数据库配置被本对话框内「保存并连接」修改后发出，供主窗口刷新状态栏 / 菜单可用态
@@ -47,6 +49,7 @@ private slots:
     void onDbBrowse();
     void onDbTest();
     void onDbSave();
+    void onCollabSave();
 
 private:
     QWidget* buildGeneralPage();
@@ -58,10 +61,12 @@ private:
     QWidget* buildPrivacyPage();
     QWidget* buildDatabasePage();
     QWidget* buildAiPage();            // AI 自然语言助手（云端/本地/离线可切换）
+    QWidget* buildCollabPage();        // 协同设计（API 地址/账号/会话 + 协同数据库）
     void addPage(const QString& title, QWidget* page);
 
     void loadDbPage();                  // 控件 <- DrawingDb 当前连接信息
     void refreshDbStatus();            // 刷新「数据库」页状态标签
+    void loadCollabPage();              // 控件 <- collab_adapter.json + DbConfigManager.collab
 
     void loadWidgets();                 // 控件 <- AppSettings 当前值
     void loadWidgetsFromDefaults();     // 控件 <- 默认值（重置草稿，不落盘）
@@ -135,6 +140,22 @@ private:
     QLineEdit* dbPassEdit_     = nullptr;
     QLabel*    dbStatusLabel_  = nullptr;
     QLabel*    dbDriverHintLabel_ = nullptr;   // MySQL 驱动缺失时的提示（默认隐藏）
+
+    // 协同设计（保存至 config/collab_adapter.json + 统一数据库配置 collab 段）
+    QCheckBox* collabEnableChk_  = nullptr;
+    QLineEdit* collabApiEdit_    = nullptr;
+    QLineEdit* collabUserEdit_   = nullptr;
+    QLineEdit* collabPassEdit_   = nullptr;
+    QLineEdit* collabClientEdit_ = nullptr;
+    QLineEdit* collabDrawingEdit_= nullptr;
+    QLineEdit* collabSessionEdit_= nullptr;
+    QCheckBox* collabDbEnableChk_= nullptr;
+    QLineEdit* collabDbHostEdit_ = nullptr;
+    QLineEdit* collabDbPortEdit_ = nullptr;
+    QLineEdit* collabDbNameEdit_ = nullptr;
+    QLineEdit* collabDbUserEdit_ = nullptr;
+    QLineEdit* collabDbPassEdit_ = nullptr;
+    QPushButton* collabSaveBtn_  = nullptr;
 };
 
 } // namespace SketchCAD

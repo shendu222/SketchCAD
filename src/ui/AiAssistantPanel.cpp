@@ -23,7 +23,9 @@ AiAssistantPanel::AiAssistantPanel(QWidget* parent) : QWidget(parent) {
 
     chatView_ = new QTextEdit(this);
     chatView_->setReadOnly(true);
-    chatView_->setMinimumHeight(180);
+    // 最小高度不设硬值：对话区是「弹性区」，高度不足时优先压缩它，
+    // 保证底部的输入行与审批条始终留在视口内（硬编码 180 会把输入行挤出面板）。
+    chatView_->setMinimumHeight(40);
     root->addWidget(chatView_, 1);
 
     // 输入行：文本框 + 发送 / 停止

@@ -21,6 +21,8 @@ struct CollabRuntimeConfig {
 class CollabRuntimeConfigLoader {
 public:
     static CollabRuntimeConfig load(const std::string& path);
+    // 保存协同运行时配置到 JSON（QSaveFile 原子写）；失败返回 false。
+    static bool save(const std::string& path, const CollabRuntimeConfig& config);
 
 private:
     static std::string resolve(const std::string& value);

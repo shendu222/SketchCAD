@@ -129,5 +129,22 @@ inline const char* statusName(CollabStatus status) {
     return "Unknown";
 }
 
+// M13：面向用户的中文错误文案（桌面面板经 I18n::t 转英文）。
+// 与 statusName 的内部错误码解耦：NetworkError 等网络类错误有可读提示，
+// 避免面板直接暴露 "NetworkError" 这类内部枚举名。
+inline const char* statusTextZh(CollabStatus status) {
+    switch (status) {
+        case CollabStatus::Ok: return "成功";
+        case CollabStatus::NotImplemented: return "功能尚未实现";
+        case CollabStatus::InvalidArgument: return "参数无效";
+        case CollabStatus::PermissionDenied: return "无操作权限";
+        case CollabStatus::Conflict: return "版本冲突，请重新加载后再试";
+        case CollabStatus::NotFound: return "对象不存在";
+        case CollabStatus::NetworkError: return "网络错误，请检查连接后重试";
+        case CollabStatus::InternalError: return "服务内部错误";
+    }
+    return "未知错误";
+}
+
 }  // namespace collab
 }  // namespace sketchcad

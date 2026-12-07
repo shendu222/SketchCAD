@@ -14,6 +14,8 @@
 #include <QVBoxLayout>
 #include <utility>
 
+#include "core/I18n.h"
+
 namespace SketchCAD {
 
 namespace {
@@ -77,13 +79,15 @@ CollabPanel::CollabPanel(const sketchcad::collab::CollabRuntimeConfig& config,
     layerList_ = new QListWidget(this);
     layerList_->setToolTip(QStringLiteral("待确认图层：显示图层、变更 ID 与来源客户端"));
     root->addWidget(new QLabel(QStringLiteral("待确认图层"), this));
-    root->addWidget(layerList_);
+    // 列表为弹性区（stretch=1）：面板高度不足时先压缩列表，
+    // 保证底部按钮组不被挤出视口。
+    root->addWidget(layerList_, 1);
 
     logView_ = new QPlainTextEdit(this);
     logView_->setReadOnly(true);
     logView_->setMaximumBlockCount(200);
     root->addWidget(new QLabel(QStringLiteral("协同记录"), this));
-    root->addWidget(logView_);
+    root->addWidget(logView_, 1);
 
     connect(connectButton, &QPushButton::clicked, this, &CollabPanel::onConnect);
     connect(refreshButton, &QPushButton::clicked, this, &CollabPanel::onRefresh);
@@ -103,9 +107,12 @@ void CollabPanel::appendLog(const QString& line) {
 
 void CollabPanel::report(const QString& operation,
                          const sketchcad::collab::CollabResult& result) {
+    // M13：错误文案本地化——中文源串经 I18n::t 在英文模式转为英文，
+    // 不再向用户暴露 NetworkError/Conflict 等内部枚举名。
+    const QString statusText = I18n::t(QString::fromUtf8(
+        sketchcad::collab::statusTextZh(result.status)));
     appendLog(QStringLiteral("[%1] %2: %3")
-                  .arg(QString::fromStdString(sketchcad::collab::statusName(result.status)),
-                       operation, QString::fromStdString(result.message)));
+                  .arg(statusText, operation, QString::fromStdString(result.message)));
 }
 
 void CollabPanel::renderLayers(

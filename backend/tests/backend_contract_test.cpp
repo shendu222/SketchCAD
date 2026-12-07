@@ -1,11 +1,14 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
+#include <QStringList>
 #include <iostream>
 
 #include "BackendServices.h"
 #include "core/CommandCatalog.h"
+#include "core/I18n.h"
 
 namespace {
 int failures = 0;
@@ -427,6 +430,60 @@ int main(int argc, char** argv) {
     bus.setDraft("session-m10", "client-a", QJsonArray());
     check(bus.getPresence("session-m10").value("drafts").toArray().isEmpty(),
           "draft clear removes in-progress element from presence");
+
+    // === M13：桌面协同错误文案本地化源串（供 I18n::t 翻译成英文）===
+    check(std::string(sketchcad::collab::statusTextZh(sketchcad::collab::CollabStatus::NetworkError))
+              .find("网络") != std::string::npos,
+          "network error has localized Chinese message (not raw enum name)");
+    check(std::string(sketchcad::collab::statusTextZh(sketchcad::collab::CollabStatus::Conflict))
+              .find("冲突") != std::string::npos,
+          "conflict error has localized Chinese message");
+    check(std::string(sketchcad::collab::statusName(sketchcad::collab::CollabStatus::NetworkError))
+              == "NetworkError",
+          "internal status code remains stable for API contract");
+
+    // === D2 补齐：statusTextZh 全量词典词条 + 英文模式出口 + 源语言恒等 ===
+    // 词条经手工追加至 I18nDict.cpp kExactData 块（生成器 tools/i18n/build_i18n.py
+    // 与数据文件缺失，偏差记录见 M13 日志）；成功/参数无效 原已有词条。
+    {
+        const QList<sketchcad::collab::CollabStatus> allStatus = {
+            sketchcad::collab::CollabStatus::Ok,
+            sketchcad::collab::CollabStatus::NotImplemented,
+            sketchcad::collab::CollabStatus::InvalidArgument,
+            sketchcad::collab::CollabStatus::PermissionDenied,
+            sketchcad::collab::CollabStatus::Conflict,
+            sketchcad::collab::CollabStatus::NotFound,
+            sketchcad::collab::CollabStatus::NetworkError,
+            sketchcad::collab::CollabStatus::InternalError};
+        const auto hasCJK = [](const QString& s) {
+            for (const QChar& c : s)
+                if (c.unicode() >= 0x4E00 && c.unicode() <= 0x9FFF) return true;
+            return false;
+        };
+        const QStringList dictKeys = SketchCAD::I18n::dictionaryKeys();
+        bool allKeysPresent = true;
+        for (const auto st : allStatus)
+            if (!dictKeys.contains(QString::fromUtf8(sketchcad::collab::statusTextZh(st))))
+                allKeysPresent = false;
+        allKeysPresent = allKeysPresent && dictKeys.contains(QString::fromUtf8("未知错误"));
+        check(allKeysPresent, "all statusTextZh entries exist in dictionary (bilingual full coverage)");
+
+        SketchCAD::I18n::setRuntimeLanguageForTest(QStringLiteral("en"));
+        bool enClean = true;
+        for (const auto st : allStatus) {
+            const QString zh = QString::fromUtf8(sketchcad::collab::statusTextZh(st));
+            const QString en = SketchCAD::I18n::t(zh);
+            if (hasCJK(en) || en == zh) enClean = false;
+        }
+        check(enClean, "English mode: statusTextZh exits free of Chinese residue");
+        check(SketchCAD::I18n::t(QString::fromUtf8(sketchcad::collab::statusTextZh(sketchcad::collab::CollabStatus::NetworkError)))
+                  == QStringLiteral("Network error. Please check your connection and retry."),
+              "network error English translation exact match");
+        SketchCAD::I18n::setRuntimeLanguageForTest(QStringLiteral("zh-CN"));
+        check(SketchCAD::I18n::t(QString::fromUtf8(sketchcad::collab::statusTextZh(sketchcad::collab::CollabStatus::Conflict)))
+                  == QString::fromUtf8(sketchcad::collab::statusTextZh(sketchcad::collab::CollabStatus::Conflict)),
+              "Chinese mode identity return (source language zero change)");
+    }
 
     if (failures != 0) {
         std::cout << "[FAIL] backend contract failures=" << failures << '\n';

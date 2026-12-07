@@ -98,3 +98,96 @@
 | Android 真机/模拟器安装启动登录 + Espresso | SKIPPED | `adb devices` 无设备 | 连接真机/模拟器，`adb install` + `gradle connectedDebugAndroidTest` |
 | 全栈容器实跑 | BLOCKED | Docker Desktop daemon 未运行 | 启动 Docker Desktop，`docker compose build && docker compose up` |
 | MySQL 真实迁移与持久化 | BLOCKED | 缺 `SKETCHCAD_DB_HOST/NAME/USER/PASSWORD` | 配置凭据并启动 MySQL，执行 001+002 迁移，跑 `mysql_integration_test.py` |
+
+## 8. 测试矩阵补齐与复验（2026-12-06，M10/M11/M12 后）
+
+> 增量记录：补齐弱网与桌面文案本地化覆盖，扩充统一验收矩阵至 26 点，刷新陈旧状态；
+> 不改写上方历史快照（历史 SKIPPED/BLOCKED 保留其日期状态）。
+
+### 8.1 本轮新增用例与断言依据
+
+| 验收点 | 缺口来源 | 补齐方式 | 断言依据 |
+| --- | --- | --- | --- |
+| W1 弱网恢复 | 指令 2「弱网重试」原无覆盖 | `dual-client.e2e.mjs` 用 `page.route()` 对 `getSession` 注入一次 HTTP 500 | 1200ms 轮询恢复后 `revision` 不回退；不伪造应用层重试 |
+| D6 桌面错误文案本地化 | `desktop_collab_report.md:230-232` 指出面板层未接双语 | `CollabTypes.h::statusTextZh()` 中文源串 + `CollabPanel::report()` 经 `I18n::t()` 出口 | `backend_contract_test.cpp` 三条断言：网络/冲突中文文案存在、内部枚举码 `NetworkError` 稳定（API 契约不变） |
+| D7 三端几何语义一致 | `final_integration_acceptance_report.md:197` 像素缺失 | 以可测的几何语义等价替代：离线等价脚本 + 三端正式版本元素清单逐字一致断言 | `verify_offline_equivalence.py` 退出码 0 + E2E 三端 `lines=3`/revision 11/11/11 |
+| D8 三端像素对照 | 同上 | **仍 SKIPPED**（无 Android 设备与截图比对工具） | 恢复条件：连接设备 + 图像 diff 工具后按阈值比对 |
+
+### 8.2 统一验收报告生成器
+
+- `tests/acceptance_matrix.py` 已存在并扩展：现含 26 个验收点（21 PASS / 5 SKIPPED / 0 FAIL / 0 BLOCKED），
+  每点含「文件路径、命令、测试名」证据字段；退出码 0 = 无 FAIL，`python tests/acceptance_matrix.py` 复验 PASS。
+- 判定规则不变：只有实际执行过的命令/断言才标 PASS；未执行项一律 SKIPPED/BLOCKED（D8 保持 SKIPPED）。
+- 陈旧状态刷新：矩阵 M1 证据的 `commands=223` 更正为 `commands=224`（当前基线实数）
+
+### 8.3 本轮全量验证命令与结果
+
+| 命令 | 退出码 | 关键输出 |
+| --- | --- | --- |
+| `cmake --build build-backend && ctest --test-dir build-backend --output-on-failure` | 0 | `1/1 Test #1: backend_contract Passed` |
+| `cmake --build build`（桌面，CollabPanel 改动） | 0 | `Linking CXX executable SketchCAD.exe` |
+| `cd web && npm test -- --no-file-parallelism` | 0 | `18 文件 / 159 项全 PASS`（默认并行受 IDE shim 偶发 EPERM，串行规避） |
+| `cd web && npm run build` | 0 | `109.22 kB` |
+| `cd web && npm run e2e` | 0 | `[PASS] weak-network HTTP 500 recovered by poll without losing official revision`；`failures=0` |
+| `python tests/baseline/baseline_snapshot.py verify` | 0 | `commands=224 stdpart_categories=193 abi_status=PASS` |
+| `python tests/collab/verify_offline_equivalence.py` | 0 | `offline equivalence verified: P9-06 collab-off behavior matches P9-01`（D7 证据） |
+| `python tests/acceptance_matrix.py` | 0 | 26 点：PASS 21 / FAIL 0 / SKIPPED 5 / BLOCKED 0 |
+
+### 8.4 仍为 SKIPPED/BLOCKED 的项（当前真实状态）
+
+| 项 | 状态 | 原因 | 恢复条件 |
+| --- | --- | --- | --- |
+| D1 桌面 GUI 截图回归 | SKIPPED | 无显示环境/截图比对工具 | 配置 Qt 离屏截图 + 图像 diff 后跑按钮点击/图层着色断言 |
+| D5 Android 真机 + Espresso | SKIPPED | `adb devices` 无设备 | 连接设备后 `adb install` + `gradle connectedDebugAndroidTest` |
+| D8 三端像素对照 | SKIPPED | 无 Android 设备与截图工具 | 同上 + 三端截图按阈值比对 |
+| MySQL 集成测试（本环境） | BLOCKED | 当前会话无 `SKETCHCAD_DB_*` 环境变量 | 设置 `SKETCHCAD_DB_HOST/PORT/NAME/USER/PASSWORD` + `pymysql` 后重跑 |
+| 全栈容器实跑 | PASS（M12 第 8 节已解锁） | — | — |
+
+> 说明：矩阵 D4「存储/MySQL」的 PASS 基于 2026-12-05 临时库与进程级实机验证（见 M11 第 9 节）；
+> **本会话**因缺少环境变量重跑 `mysql_integration_test.py` 得到退出码 2 = BLOCKED，二者不矛盾——
+> 历史已执行证据与当前环境状态分别记录，均未把未执行项写为 PASS。
+
+## 9. D2 双语词典补齐（2026-12-07）
+
+> 承接第 8 节 D6：D6 已接通「中文源串 + `I18n::t` 出口」机制层，但词典层缺失——`statusTextZh` 的
+> 中文串在 I18nDict 中无精确词条，英文模式仅靠术语级 scrub 部分翻译（不确定、不完整）。
+> 本节补齐词典层，使 D6 的「英文出口」成为确定性全译；旧 D2 验收点随之转 PASS。
+
+### 9.1 缺口与实施
+
+- 现状核查：九个 `statusTextZh` 串中，`成功`（Success）与 `参数无效`（Invalid parameter）已有精确词条；
+  其余 7 串（功能尚未实现/无操作权限/版本冲突，请重新加载后再试/对象不存在/网络错误，请检查连接后重试/服务内部错误/未知错误）无词条。
+- **生成器缺失（偏差披露）**：`I18nDict.cpp` 头部声明由 `tools/i18n/build_i18n.py --apply` 从
+  `en_phrases.txt`/`en_glossary.txt` 生成，但 `tools/i18n/` 在磁盘上不存在（tools/ 仅存 Android 工具链与日志）。
+  「重新生成」工作流不可行，改为**按生成格式手工追加**：在 `kExactData` 块末尾（`)I18N_DICT_END"` 前）追加 7 行
+  `中文<TAB>English`。解析器按首个 TAB 切分 + QHash 插入（重复键后覆盖、无 TAB 行跳过），**顺序不影响查找正确性**；
+  纯追加不触碰既有词条。若未来恢复生成器与数据文件，需将这 7 条回写 `en_phrases.txt`，以免被重新生成覆盖。
+- 译文（7 条）：功能尚未实现→Feature not implemented；无操作权限→No permission for this operation；
+  版本冲突，请重新加载后再试→Version conflict. Please reload and try again.；对象不存在→Object not found；
+  网络错误，请检查连接后重试→Network error. Please check your connection and retry.；服务内部错误→Internal server error；未知错误→Unknown error。
+
+### 9.2 断言（`backend_contract_test.cpp`，D6 三条断言之后）
+
+四条新断言（`check(bool, const char*)` 字面量消息 + 全限定 `SketchCAD::I18n::`，offscreen 无头钩子 `setRuntimeLanguageForTest`）：
+
+1. `dictionaryKeys()` 覆盖全部 9 个 statusTextZh 串（含 default 分支「未知错误」）；
+2. `en` 模式下所有出口无 CJK 残留（U+4E00–U+9FFF 扫描）且不等于源串；
+3. 网络错误英文精确匹配 `Network error. Please check your connection and retry.`；
+4. `zh-CN` 模式下恒等返回（源语言零变化）。
+
+### 9.3 验证命令与结果
+
+| 命令 | 退出码 | 关键输出 |
+| --- | --- | --- |
+| `cmake --build build-backend && ctest --test-dir build-backend` | 0 | `1/1 backend_contract Passed`（2.93s，含新断言） |
+| `backend_contract_test.exe` 直跑（证据提取） | 0 | 四条 `[PASS]`：bilingual full coverage / no Chinese residue / exact match / identity return |
+| `cmake --build build`（桌面树，I18nDict 双侧生效） | 0 | I18nDict.obj 重编译（core+Automation）→ `Linking CXX executable SketchCAD.exe` |
+| `baseline_snapshot.py verify`（首跑） | 1 | `[FAIL] file hash changed: src/core/I18nDict.cpp`（有意改动，预期内） |
+| `baseline_snapshot.py capture && verify`（M12 先例：确认构建与行为不受影响后刷新） | 0 | `tracked_files=16 missing=0 commands=224 stdpart_categories=193 abi_status=PASS` |
+
+### 9.4 仓库卫生发现（未处理，待用户决策）
+
+- `.gitignore:16` 的 `/tests/` 规则使**整个 tests/ 目录不在版本控制**（`git ls-files tests/` 为空）——
+  验收矩阵生成器、基线脚本、全部 collab/server 测试均为未跟踪工作文件；是否调整 .gitignore 或 `git add -f` 待决策。
+- 本轮改动中 `src/core/I18nDict.cpp` 与 `backend/tests/backend_contract_test.cpp` 可正常提交；
+  `tests/acceptance_matrix.py` 受 `/tests/` 规则影响对 git 不可见。

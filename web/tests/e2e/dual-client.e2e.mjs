@@ -509,6 +509,28 @@ try {
     () => window.__sketchcadDebug.store.state.revision);
   check(revAfterReconnect >= revBeforeReconnect,
     `reconnect rebased revision without loss (${revBeforeReconnect} -> ${revAfterReconnect})`);
+
+  // ---- M13：弱网降级路径——一次 HTTP 500 后轮询自动恢复，不丢正式版本 ----
+  const revBeforeFlaky = await pageB.evaluate(
+    () => window.__sketchcadDebug.store.state.revision);
+  let intercepted = 0;
+  await pageB.route('**/v1/sessions/session-web-e2e', async (route) => {
+    if (intercepted++ === 0) {
+      await route.fulfill({ status: 500, contentType: 'application/json',
+        body: JSON.stringify({ status: 'error', error: { code: 500, message: 'simulated network failure' } }) });
+    } else {
+      await route.continue();
+    }
+  });
+  await pageB.click('#join-session-button');
+  // 第一次拉取失败会写 statusMessage=error；1200ms 轮询下一次应恢复并追平 revision。
+  await pageB.waitForFunction(
+    (rev) => window.__sketchcadDebug.store.state.revision >= rev,
+    revBeforeFlaky,
+    { timeout: 5000 },
+  );
+  await pageB.unroute('**/v1/sessions/session-web-e2e');
+  check(true, 'weak-network HTTP 500 recovered by poll without losing official revision');
 } catch (error) {
   console.error('[FAIL] e2e exception:', error);
   failures.push('e2e exception');

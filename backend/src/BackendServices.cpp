@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <vector>
 
+#include "../src/core/DbConfigManager.h"
 #include "../src/core/DrawingDb.h"
 #include "MySQLClient.h"
 
@@ -233,24 +234,29 @@ void BackendServices::initDatabase() {
                    << db->lastError();
     }
 
-    // 2) MySQL 认证/会话通道（MySQLClient：运行时加载 libmysql.dll，
-    //    不依赖 QMYSQL 插件）。配置为 QMYSQL 时启用，建表 + 种子用户。
-    if (db->driver() != QStringLiteral("QMYSQL")) {
+    // 2) 协同工作库（collab 段）：从【工具>选项>数据库配置】的统一配置读取，
+    //    与图纸库分离；仅 enabled=true 且 QMYSQL 时启用，缺配置/连接失败则优雅降级。
+    SketchCAD::DbConfigManager* config = SketchCAD::DbConfigManager::instance();
+    const SketchCAD::DbConnectionConfig& collabCfg = config->collab();
+    if (!collabCfg.enabled || collabCfg.driver != QStringLiteral("QMYSQL")) {
+        qInfo() << "[INFO] collab database disabled (degrade to JSON users / in-memory repository)";
         return;
     }
     MySQLClient& mysql = MySQLClient::instance();
     QString err;
-    if (!mysql.open(db->host(), db->port(), db->dbName(), db->user(), db->pass(), &err)) {
+    if (!mysql.open(collabCfg.host, collabCfg.port, collabCfg.dbName,
+                    collabCfg.user, collabCfg.pass, &err)) {
         qWarning() << "[WARN] mysql auth channel unavailable (degrade to JSON users):" << err;
         return;
     }
-    qInfo() << "[INFO] mysql auth channel connected:"
-            << db->host() << db->port() << db->dbName();
+    qInfo() << "[INFO] collab database connected:"
+            << collabCfg.host << collabCfg.port << collabCfg.dbName;
 
-    // M11：按环境变量 SKETCHCAD_COLLAB_REPOSITORY=mysql 选择 MySQL 仓库。
-    // 未显式选择或切换失败 → 保持内存仓库（既有行为不变，测试不受影响）。
+    // 协同数据库启用时即使用 MySQL 仓库（统一配置驱动）；
+    // 环境变量 SKETCHCAD_COLLAB_REPOSITORY=mysql 保留为向后兼容开关。
+    // 切换失败 → 保持内存仓库（既有降级行为不变）。
     const QByteArray repoChoice = qgetenv("SKETCHCAD_COLLAB_REPOSITORY");
-    if (repoChoice == "mysql") {
+    if (collabCfg.enabled || repoChoice == "mysql") {
         mysqlRepository_ = std::make_unique<sketchcad::server::MySQLCollabRepository>();
         QString schemaError;
         if (!mysqlRepository_->ensureSchema(&schemaError)) {

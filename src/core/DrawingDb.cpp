@@ -1,4 +1,5 @@
 #include "DrawingDb.h"
+#include "DbConfigManager.h"
 
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -339,58 +340,32 @@ QString DrawingDb::defaultDbPath() {
 }
 
 bool DrawingDb::loadConfigFromFile(const QString& path) {
-    QFile f(path);
-    if (!f.exists()) return false;          // 无配置文件：调用方回落默认 SQLite 路径
-    if (!f.open(QIODevice::ReadOnly)) {
-        lastError_ = f.errorString();
-        return false;
-    }
-    const QByteArray data = f.readAll();
-    f.close();
-
-    QJsonParseError perr;
-    const QJsonDocument doc = QJsonDocument::fromJson(data, &perr);
-    if (doc.isNull() || !doc.isObject()) {
-        lastError_ = perr.errorString();
-        return false;
-    }
-    const QJsonObject o = doc.object();
-
-    QString driver = json::getString(o, "driver", driver_);
-    // 仅接受已知驱动，防止误配置导致后续 connect 静默失败
-    if (driver != QStringLiteral("QSQLITE") && driver != QStringLiteral("QMYSQL"))
-        driver = QStringLiteral("QSQLITE");
-    const QString dbPath = json::getString(o, "dbPath", dbPath_);
-    const QString host   = json::getString(o, "host", host_);
-    const QString dbName = json::getString(o, "dbName", dbName_);
-    const QString user   = json::getString(o, "user", user_);
-    const QString pass   = json::getString(o, "pass", pass_);
-    const int     port   = json::getInt(o, "port", port_);
-
-    setConnectionInfo(driver, dbPath, host, dbName, user, pass);
-    setPort(port);
-    return true;
+    Q_UNUSED(path);  // 统一配置固定由 DbConfigManager 管理（~/SketchCAD/db_config.json）
+    DbConfigManager* manager = DbConfigManager::instance();
+    const bool loaded = manager->load();
+    if (!loaded) lastError_ = manager->lastError();
+    const DbConnectionConfig& drawing = manager->drawing();
+    setConnectionInfo(drawing.driver, drawing.dbPath, drawing.host,
+                      drawing.dbName, drawing.user, drawing.pass);
+    setPort(drawing.port);
+    return loaded;
 }
 
 bool DrawingDb::saveConfigToFile(const QString& path) {
-    QJsonObject o;
-    o["version"] = 1;
-    o["driver"]  = driver_;
-    o["dbPath"]  = dbPath_;
-    o["host"]    = host_;
-    o["dbName"]  = dbName_;
-    o["user"]    = user_;
-    o["pass"]    = pass_;
-    o["port"]    = port_;
-
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) {
-        lastError_ = f.errorString();
-        return false;
-    }
-    f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-    if (!f.commit()) {                  // 原子写：成功才替换原文件，避免半截配置
-        lastError_ = f.errorString();
+    Q_UNUSED(path);
+    DbConfigManager* manager = DbConfigManager::instance();
+    // 只更新 drawing 段，保留 collab 段（集中配置，互不覆盖）。
+    DbConnectionConfig drawing = manager->drawing();
+    drawing.driver = driver_;
+    drawing.dbPath = dbPath_;
+    drawing.host = host_;
+    drawing.port = port_;
+    drawing.dbName = dbName_;
+    drawing.user = user_;
+    drawing.pass = pass_;
+    manager->setDrawing(drawing);
+    if (!manager->save()) {
+        lastError_ = manager->lastError();
         return false;
     }
     return true;

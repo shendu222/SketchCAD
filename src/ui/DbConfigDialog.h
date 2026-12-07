@@ -1,17 +1,24 @@
 #pragma once
-// DbConfigDialog — 数据库配置对话框
+// DbConfigDialog — 【工具 > 选项 > 数据库配置】统一配置对话框
 //
-// 编辑连接信息（SQLite 文件型 / MySQL 服务器型）并保存到本地配置文件。
-// 对话框本身不直接持久化：点「确定」时通过 configAccepted 信号把填写内容交回
-// MainWindow，由 MainWindow 负责 DrawingDb::setConnectionInfo + saveConfigToFile
-// + 重连，并刷新状态栏/菜单可用态（保持单一责任，避免对话框依赖主窗口内部状态）。
+// 同时编辑两类数据库连接：
+//   * 图纸存储库（图档/模板，SQLite 或 MySQL）
+//   * 协同工作库（认证/会话/版本/审计，MySQL）
+//
+// 配置通过 DbConfigManager 集中读写（~/SketchCAD/db_config.json），
+// 对话框负责编辑与"测试连接"，点确定即原子落盘并发 configApplied()，
+// MainWindow / 后端据此重连，实现"配置修改后同步生效"。
 
 #include <QDialog>
 #include <QString>
 
+#include "core/DbConfigManager.h"
+
+class QCheckBox;
 class QComboBox;
 class QGroupBox;
 class QLineEdit;
+class QTabWidget;
 
 namespace SketchCAD {
 
@@ -20,31 +27,44 @@ class DbConfigDialog : public QDialog {
 public:
     explicit DbConfigDialog(QWidget* parent = nullptr);
 
-    // 用当前 DrawingDb 连接信息预填表单（打开对话框或语言重建时调用）
+    // 用 DbConfigManager 的当前配置预填两组表单
     void refresh();
 
 signals:
-    // driver ∈ {"QSQLITE","QMYSQL"}；其余为连接参数字段
+    // 配置已保存；持有连接的模块应重连
+    void configApplied();
+    // 兼容旧签名（图纸库参数），供既有连接槽使用
     void configAccepted(const QString& driver, const QString& dbPath,
                         const QString& host, const QString& dbName,
                         const QString& user, const QString& pass, int port);
 
 private slots:
-    void onDriverChanged(int index);
+    void onDrawingDriverChanged(int index);
+    void onCollabDriverChanged(int index);
     void onBrowse();
-    void onTest();
+    void onTestDrawing();
+    void onTestCollab();
     void onAccepted();
 
 private:
-    QComboBox* driverCombo_ = nullptr;
-    QGroupBox* sqliteGroup_ = nullptr;
-    QLineEdit* pathEdit_    = nullptr;
-    QGroupBox* mysqlGroup_  = nullptr;
-    QLineEdit* hostEdit_    = nullptr;
-    QLineEdit* portEdit_    = nullptr;
-    QLineEdit* mysqlDbEdit_ = nullptr;
-    QLineEdit* userEdit_    = nullptr;
-    QLineEdit* passEdit_    = nullptr;
+    struct Form {
+        QComboBox* driver  = nullptr;
+        QGroupBox* sqlite  = nullptr;
+        QLineEdit* path    = nullptr;
+        QGroupBox* mysql   = nullptr;
+        QLineEdit* host    = nullptr;
+        QLineEdit* port    = nullptr;
+        QLineEdit* dbName  = nullptr;
+        QLineEdit* user    = nullptr;
+        QLineEdit* pass    = nullptr;
+    };
+
+    DbConnectionConfig configFromForm(const Form& form, bool enabled) const;
+
+    QTabWidget* tabs_ = nullptr;
+    Form drawing_;
+    Form collab_;
+    QCheckBox* collabEnabled_ = nullptr;
 };
 
 } // namespace SketchCAD
