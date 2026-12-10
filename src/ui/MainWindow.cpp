@@ -7305,6 +7305,8 @@ void MainWindow::onFeatureTriggered(FeatureId id) {
     case FeatureId::SplitDrawing:  runSplitDrawing(); break;
     case FeatureId::PackDrawings:  runPackDrawings(); break;
     case FeatureId::BatchSign:     runBatchSign(); break;
+    // ---- P3D-09：二维转三维（第 33 项——v2v3d 命令族委托；准入已由 evaluateFeature 把关）----
+    case FeatureId::V2V3:          runV2v3(); break;
     default:
         model_->log(SketchCAD::I18n::t(QString::fromUtf8("功能菜单：未实现的入口")), QStringLiteral("warn"));
         break;
@@ -7916,6 +7918,28 @@ void MainWindow::runBatchSign() {
         model_->log(SketchCAD::I18n::t(QString::fromUtf8("批量签名：未匹配字段 %1"))
                         .arg(sr.unmatched.join(QStringLiteral(", "))),
                     QStringLiteral("warn"));
+}
+
+// ---- P3D-09：二维转三维（第 33 项——v2v3d 命令族委托；菜单/命令行同一 handler 铁律
+//      MainWindow.cpp:1464 注释口径）----
+void MainWindow::runV2v3() {
+    if (!model_ || model_->elementCount() <= 0) {
+        // 准入已由 evaluateFeature 把关（FeatureMenu.cpp V2V3 分支 elementCount<=0→no）；
+        // 此处防御性双检（菜单路径与 evaluateFeature 时点可能隔刷新）
+        model_->log(SketchCAD::I18n::t(QString::fromUtf8("二维转三维：图纸为空，无图元可导出")),
+                    QStringLiteral("warn"));
+        return;
+    }
+    // 输出路径选择（QFileDialog::getSaveFileName——export 主行动；取消=静默退出惯例）
+    const QString path = QFileDialog::getSaveFileName(
+        this,
+        SketchCAD::I18n::t(QString::fromUtf8("二维转三维——导出反哺计划 JSON")),
+        QString(),
+        SketchCAD::I18n::t(QString::fromUtf8("JSON 文件 (*.json)")));
+    if (path.isEmpty()) return;   // 用户取消（不报错——QFileDialog 惯例）
+    // v2v3d export 执行（命令族委托——与命令行同一 CommandRegistry handler；
+    // 失败诊断由 V2V3dCommands 内部显式报告不静默）
+    interp_->execute(QStringLiteral("v2v3d export %1").arg(QDir::toNativeSeparators(path)));
 }
 
 } // namespace SketchCAD

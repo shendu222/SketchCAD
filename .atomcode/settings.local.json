@@ -1,7 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "BashExact(\"cp ~/SketchCAD/db_config.json.mysql.bak ~/SketchCAD/db_config.json && md5sum ~/SketchCAD/db_config.json ~/SketchCAD/db_config.json.mysql.bak && grep dbName ~/SketchCAD/db_config.json\")"
-    ]
-  }
-}

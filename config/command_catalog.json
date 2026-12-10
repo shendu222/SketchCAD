@@ -11773,6 +11773,59 @@
           "value": ""
         }
       ]
+    },
+    {
+      "key": "v2v3d",
+      "parameters": [
+        {
+          "order": 1,
+          "name": "name",
+          "value": "v2v3d"
+        },
+        {
+          "order": 2,
+          "name": "zhName",
+          "value": "二维转三维"
+        },
+        {
+          "order": 3,
+          "name": "category",
+          "value": "工具"
+        },
+        {
+          "order": 4,
+          "name": "summary",
+          "value": "反哺计划导出+Studio 发现+伴随转换（P3D-09 命令族）"
+        },
+        {
+          "order": 5,
+          "name": "usage",
+          "value": "v2v3d export <输出.json> [--source-id <ID>] [--max-deviation <mm>] | v2v3d check | v2v3d convert <输入.sketch> [--studio <exe>]"
+        },
+        {
+          "order": 6,
+          "name": "params",
+          "value": "子命令 export|check|convert + 路径/Studio exe 参数"
+        },
+        {
+          "order": 7,
+          "name": "example",
+          "value": "v2v3d export plan.json"
+        },
+        {
+          "order": 8,
+          "name": "related",
+          "value": [
+            "dxfout",
+            "wblock"
+          ]
+        },
+        {
+          "order": 9,
+          "name": "shortcut",
+          "value": ""
+        }
+      ]
     }
   ]
 }

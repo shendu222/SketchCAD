@@ -52,6 +52,8 @@ const QVector<FeatureEntry>& featureCatalog() {
         { FeatureId::SplitDrawing,         "扩展工具 (P9)", "机械图拆分...", "按图层或图框把图元分组写出子档。准入：图纸含图元" },
         { FeatureId::PackDrawings,         "扩展工具 (P9)", "自动排图...", "shelf 装箱计算图框落位（报告不改模型）。准入：图纸含图框（图框层矩形）" },
         { FeatureId::BatchSign,            "扩展工具 (P9)", "批量签名...", "按字段表批量填写标题栏。准入：图纸含标题栏字段(tb:field:)" },
+        // ---- P3D-09：二维转三维（第 33 项——追加式；分组沿用 P9 扩展工具语义组）----
+        { FeatureId::V2V3,                 "扩展工具 (P9)", "二维转三维...", "反哺计划导出+Studio 发现+伴随转换（v2v3d 命令族）。准入：图纸含图元" },
     };
     return kCatalog;
 }
@@ -229,6 +231,11 @@ FeatureAvailability evaluateFeature(const SketchModel& model, FeatureId id) {
         if (!hasTitleBlockField(model))
             return no(QStringLiteral("图纸中未找到标题栏字段（请先「按幅面生成图框与标题栏」）"));
         return ok();
+    // ---- P3D-09：二维转三维（第 33 项——准入：图纸含图元，同 SplitDrawing 口径）----
+    case FeatureId::V2V3:
+        if (model.elementCount() <= 0)
+            return no(QStringLiteral("图纸为空，无图元可转三维（v2v3d export 需至少一个图元）"));
+        return ok();
 
     case FeatureId::FeatureIdCount:
         break;
@@ -248,6 +255,8 @@ FeatureAvailability evaluateFeature(const SketchModel* model, FeatureId id) {
         case FeatureId::BatchBom:
         case FeatureId::VariableTable:
             return FeatureAvailability{};
+        // 注：V2V3 不在此列——空图纸无图元可转（evaluateFeature(model&) elementCount<=0
+        // →no「图纸为空」——P3D-09 准入口径与 SplitDrawing 一致，非无条件类）
         default:
             break;
         }

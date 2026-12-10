@@ -75,6 +75,7 @@ set(CORE_SOURCES
     src/core/AliasTable.cpp
     src/core/CuiManager.cpp
     src/core/CuiAliasCommands.cpp
+    src/core/V2V3dCommands.cpp    # P3D-09：v2v3d 命令族（方案 12.9 步 4——export/check/convert）
     src/core/LineModes.cpp
     src/core/CircleModes.cpp
     src/core/ArcModes.cpp
@@ -327,6 +328,25 @@ enable_testing()
 add_test(NAME layout_regression
          COMMAND layout_regression_test)
 set_tests_properties(layout_regression PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# ---- P3D-09：v2v3d 命令族验收测试（方案 12.9 步 9——10 例无头测试）----
+# 注册表挂接/export 计划 JSON 契约（D46 hosting 词表对齐）/防护路径/check 发现链。
+# 无头 QCoreApplication（命令族纯数据+文件 I/O——零 GUI 依赖）；Qt 链接经
+# sketchcad_core PUBLIC 传递（:247-251 Core/Gui/Qml/Sql——QColor 等头路径覆盖）。
+add_executable(v2v3d_command_test
+    tests/core/v2v3d_command_test.cpp
+)
+target_link_libraries(v2v3d_command_test PRIVATE
+    sketchcad_core)
+target_include_directories(v2v3d_command_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include
+    ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_compile_options(v2v3d_command_test PRIVATE -Wall -Wextra)
+add_test(NAME v2v3d_command
+         COMMAND v2v3d_command_test)
+set_tests_properties(v2v3d_command PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # ---- 双模式运行：SketchCAD 本体作为动态库被外部宿主加载 --------------------

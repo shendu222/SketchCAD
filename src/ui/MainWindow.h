@@ -270,6 +270,7 @@ private:
     void runSplitDrawing();                                    // P9
     void runPackDrawings();                                    // P9
     void runBatchSign();                                       // P9
+    void runV2v3();                            // P3D-09：二维转三维（第 33 项——v2v3d 命令族委托）
     void openCommandPalette();                // 命令面板（Ctrl+Shift+P）：模糊搜索 → Enter 执行
     void showAiPanel();                       // 恢复/打开 AI 助手面板：显示右栏 dock、切到 AI 页、聚焦输入（可重入，关闭后均可再打开）
     void auditShortcutConflicts();            // 启动自检：扫描重复快捷键绑定，warn 日志提示

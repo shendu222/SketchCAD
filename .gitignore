@@ -49,3 +49,13 @@ _*.txt
 # ===== 系统文件 =====
 Thumbs.db
 .DS_Store
+
+# ===== AI 编程工具临时状态（仅仓库根目录，本地保留、不纳入版本管理） =====
+# 前置 / 锚定仓库根，避免波及 src/ 等目录下的同名文件
+# .atomcode：工具私有状态（memory/权限规则/设置/产物缓存）
+/.atomcode/
+# .workbuddy：工具会话记忆日志（非项目源码）
+/.workbuddy/
+# .workflow：一次性流水线模板草稿（与本项目 C++/Qt 无关，未被 CI 引用）
+/.workflow/
+# 注：/.creative-design/ 是设计资产（Brief/品牌规范/架构图），需跟踪，故不忽略

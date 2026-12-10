@@ -258,4 +258,9 @@ class CommandRegistry;
 void registerAliasCommands(CommandRegistry& reg);
 void registerCuiCommands(CommandRegistry& reg);
 
+// ---- P3D-09：v2v3d 命令族（方案 12.9 步 4 追加式——export/check/convert）----
+// 声明独立 V2V3dCommands.h（实现自足——D46 计划生成 core 层同词表）；此处前置声明
+// 供 registerBuiltins 调用（Commands.cpp include V2V3dCommands.h 取完整声明）。
+void registerV2v3dCommands(CommandRegistry& reg);
+
 } // namespace SketchCAD

@@ -28,8 +28,8 @@ namespace SketchCAD {
 class SketchModel;
 
 // ===================== 功能菜单条目 id =====================
-// P1~P9 全部可菜单化入口（32 项）。枚举「只增不改」——值序即目录顺序，
-// 自测按值断言；新增功能必须追加到末尾（FeatureIdCount 之前）。
+// P1~P9 全部可菜单化入口（33 项——P3D-09 追加「二维转三维」V2V3）。枚举「只增不改」
+// ——值序即目录顺序，自测按值断言；新增功能必须追加到末尾（FeatureIdCount 之前）。
 enum class FeatureId {
     // ---- P1 中心线家族（10 种）----
     CenterLine = 0,          // 中心线（沿轴/直线延伸）
@@ -72,6 +72,8 @@ enum class FeatureId {
     SplitDrawing,            // 机械图拆分（按图层/图框）
     PackDrawings,            // 自动排图（shelf 装箱）
     BatchSign,               // 批量签名（标题栏字段）
+    // ---- P3D-09：二维转三维（方案 12.9 步 4 追加——第 33 项）----
+    V2V3,                   // 二维转三维（反哺计划导出/Studio 发现/伴随转换）
 
     FeatureIdCount           // 哨兵：条目总数（必须最后）
 };

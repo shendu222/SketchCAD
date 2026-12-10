@@ -5232,6 +5232,9 @@ void CommandRegistry::registerBuiltins() {
     // ---- 命令别名（acad.pgp 兼容）与界面定制（CUIx）----
     registerAliasCommands(*this);
     registerCuiCommands(*this);
+
+    // ---- P3D-09：v2v3d 命令族（方案 12.9 步 4 追加式——export/check/convert）----
+    registerV2v3dCommands(*this);
 }
 
 } // namespace SketchCAD

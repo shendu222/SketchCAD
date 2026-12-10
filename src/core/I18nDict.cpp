@@ -2667,6 +2667,7 @@ zoom <倍率>	zoom <factor>
 用法：wsdel <id>	Usage: wsdel <id>
 用法：wsload <id>	Usage: wsload <id>
 用法：wsnew <id> [标题]	Usage: wsnew <id> [title]
+用法：v2v3d export <输出.json> [--source-id <ID>] [--max-deviation <mm>]｜v2v3d check｜v2v3d convert <输入.sketch> [--studio <exe>]	Usage: v2v3d export <output.json> [--source-id <ID>] [--max-deviation <mm>] | v2v3d check | v2v3d convert <input.sketch> [--studio <exe>]
 用自然语言下指令，例如：画一个圆心(0,0)半径50的圆	Give a natural-language command, e.g. draw a circle at (0,0) with radius 50
 用选中对象创建编组...	Create Group from Selected Objects...
 用选中边界填充(&B)...	Hatch with Selected Boundary(&B)...
